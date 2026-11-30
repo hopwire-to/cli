@@ -1,0 +1,37 @@
+{
+    "name": "hopwire-cli",
+    "private": true,
+    "license": "Apache-2.0",
+    "type": "module",
+    "workspaces": [
+        "packages/protocol",
+        "apps/inspector",
+        "apps/cli"
+    ],
+    "engines": {
+        "node": ">=20"
+    },
+    "scripts": {
+        "build": "npm run build --workspace @hopwire/protocol && npm run build --workspace @hopwire/inspector && npm run build --workspace @hopwire/cli",
+        "lint": "eslint apps packages resources",
+        "lint:fix": "eslint apps packages resources --fix",
+        "format": "prettier --write apps packages resources",
+        "format:check": "prettier --check apps packages resources",
+        "typecheck": "npm run typecheck --workspaces --if-present",
+        "test": "npm run test --workspaces --if-present"
+    },
+    "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@vue/test-utils": "^2.5.1",
+        "eslint": "^10.13.0",
+        "eslint-config-prettier": "^10.1.8",
+        "eslint-plugin-vue": "^10.12.1",
+        "globals": "^17.13.0",
+        "jsdom": "^31.0.0",
+        "prettier": "^3.7.4",
+        "typescript": "^5.8.0",
+        "typescript-eslint": "^8.72.0",
+        "vitest": "^5.0.5",
+        "vue-tsc": "3.3.13"
+    }
+}

@@ -1,0 +1,651 @@
+/*
+ * Hopwire brand layer: fonts, colour tokens for both themes, type, radius and the logo motion.
+ * Values: docs/brand/tokens.json. Rules: docs/design_system.md.
+ *
+ * This file exists twice with the same bytes: resources/css/brand.css (control plane) and
+ * apps/inspector/src/brand.css (inspector, which has to serve everything itself). Change both;
+ * resources/ts/brand/brand.test.ts fails when they differ.
+ */
+
+/*
+ * Fonts, self-hosted from the @fontsource packages: no request to a font service, and the inspector
+ * works offline. Space Grotesk and JetBrains Mono, weights 400 and 500, Latin and Latin Extended.
+ */
+@font-face {
+    font-family: 'Space Grotesk';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2') format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Space Grotesk';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('@fontsource/space-grotesk/files/space-grotesk-latin-ext-400-normal.woff2') format('woff2');
+    unicode-range:
+        U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+        U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'Space Grotesk';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2') format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Space Grotesk';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('@fontsource/space-grotesk/files/space-grotesk-latin-ext-500-normal.woff2') format('woff2');
+    unicode-range:
+        U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+        U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2') format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('@fontsource/jetbrains-mono/files/jetbrains-mono-latin-ext-400-normal.woff2') format('woff2');
+    unicode-range:
+        U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+        U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2') format('woff2');
+    unicode-range:
+        U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+        U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('@fontsource/jetbrains-mono/files/jetbrains-mono-latin-ext-500-normal.woff2') format('woff2');
+    unicode-range:
+        U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+        U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/*
+ * Colour tokens. Dark is the default theme: the class .dark sits on <html> unless the user chose light.
+ * The first ten are the tokens of docs/brand/tokens.json; the rest are the working tokens the approved
+ * landing page (resources/views/site/pages/home.blade.php, resources/site/site.css) derives from them,
+ * with the same values.
+ */
+:root {
+    color-scheme: light;
+
+    --hw-ground: #f6f8fa;
+    --hw-surface: #ffffff;
+    --hw-hairline: #d5dce5;
+    --hw-ink: #0e131a;
+    --hw-muted: #475569;
+    --hw-hop-green: #00ff66;
+    --hw-green-text: #007a33;
+    --hw-on-green: #0e131a;
+    --hw-wire-cyan: #00f0ff;
+    --hw-link-blue: #0a5cff;
+
+    /* Edges of controls: 3:1 or more on ground and surface, both themes */
+    --hw-line-strong: #64748b;
+    /* The rabbit: green on dark, ink on light */
+    --hw-mark: #0e131a;
+    /* Cyan as a line or as text */
+    --hw-cyan-text: #006e7a;
+    /* Terminal and code blocks, form fields */
+    --hw-well: #ffffff;
+    --hw-focus: #0a5cff;
+
+    /* Neutral tag */
+    --hw-tag-bg: #e2e8f0;
+    --hw-tag-fg: #334155;
+
+    /* Status: semantic, separate from the brand accents (2xx, 3xx, 4xx, 5xx in the inspector) */
+    --hw-ok-fg: #065f46;
+    --hw-ok-bg: #d1fae5;
+    --hw-info-fg: #075985;
+    --hw-info-bg: #e0f2fe;
+    --hw-warn-fg: #92400e;
+    --hw-warn-bg: #fef3c7;
+    --hw-err-fg: #991b1b;
+    --hw-err-bg: #fee2e2;
+}
+
+.dark {
+    color-scheme: dark;
+
+    --hw-ground: #0e131a;
+    --hw-surface: #1e293b;
+    --hw-hairline: #2a3545;
+    --hw-ink: #ffffff;
+    --hw-muted: #94a3b8;
+    --hw-hop-green: #00ff66;
+    --hw-green-text: #00ff66;
+    --hw-on-green: #0e131a;
+    --hw-wire-cyan: #00f0ff;
+    --hw-link-blue: #0a5cff;
+
+    --hw-line-strong: #64748b;
+    --hw-mark: #00ff66;
+    --hw-cyan-text: #00f0ff;
+    --hw-well: #0e131a;
+    --hw-focus: #ffffff;
+
+    --hw-tag-bg: rgb(255 255 255 / 0.1);
+    --hw-tag-fg: #e2e8f0;
+
+    --hw-ok-fg: #6ee7b7;
+    --hw-ok-bg: rgb(16 185 129 / 0.2);
+    --hw-info-fg: #7dd3fc;
+    --hw-info-bg: rgb(14 165 233 / 0.2);
+    --hw-warn-fg: #fcd34d;
+    --hw-warn-bg: rgb(245 158 11 / 0.2);
+    --hw-err-fg: #fca5a5;
+    --hw-err-bg: rgb(239 68 68 / 0.2);
+}
+
+/*
+ * Tailwind theme. The default palette is switched off: only the tokens exist as colour utilities
+ * (bg-ground, text-ink, border-hairline, ...), and each follows the theme without a dark: variant.
+ */
+@theme inline {
+    --color-*: initial;
+    --color-white: #ffffff;
+    --color-black: #000000;
+
+    --color-ground: var(--hw-ground);
+    --color-surface: var(--hw-surface);
+    --color-hairline: var(--hw-hairline);
+    --color-ink: var(--hw-ink);
+    --color-muted: var(--hw-muted);
+    --color-hop-green: var(--hw-hop-green);
+    --color-green-text: var(--hw-green-text);
+    --color-on-green: var(--hw-on-green);
+    --color-wire-cyan: var(--hw-wire-cyan);
+    --color-link-blue: var(--hw-link-blue);
+
+    --color-line-strong: var(--hw-line-strong);
+    --color-mark: var(--hw-mark);
+    --color-cyan-text: var(--hw-cyan-text);
+    --color-well: var(--hw-well);
+    --color-focus: var(--hw-focus);
+
+    --color-tag-bg: var(--hw-tag-bg);
+    --color-tag-fg: var(--hw-tag-fg);
+
+    --color-ok-fg: var(--hw-ok-fg);
+    --color-ok-bg: var(--hw-ok-bg);
+    --color-info-fg: var(--hw-info-fg);
+    --color-info-bg: var(--hw-info-bg);
+    --color-warn-fg: var(--hw-warn-fg);
+    --color-warn-bg: var(--hw-warn-bg);
+    --color-err-fg: var(--hw-err-fg);
+    --color-err-bg: var(--hw-err-bg);
+}
+
+@theme {
+    --font-sans: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+    /* No ligatures in the mono face: a key, a token or "->" is shown character by character, as it is copied */
+    --font-mono--font-feature-settings: 'liga' 0, 'calt' 0;
+
+    /* Type styles of tokens.json: text-display, text-heading, text-subheading, text-body, text-label */
+    --text-display: clamp(2.5rem, 1.2rem + 5.4vw, 3.5rem);
+    --text-display--line-height: 1;
+    --text-display--letter-spacing: -0.035em;
+    --text-display--font-weight: 500;
+    --text-heading: 1.5rem;
+    --text-heading--line-height: 2rem;
+    --text-heading--letter-spacing: -0.015em;
+    --text-heading--font-weight: 500;
+    --text-subheading: 1.125rem;
+    --text-subheading--line-height: 1.625rem;
+    --text-subheading--font-weight: 500;
+    --text-body: 0.9375rem;
+    --text-body--line-height: 1.5rem;
+    --text-label: 0.8125rem;
+    --text-label--line-height: 1.125rem;
+    --text-label--font-weight: 500;
+
+    /* Code styles: text-code, text-code-small (always with font-mono) */
+    --text-code: 0.875rem;
+    --text-code--line-height: 1.375rem;
+    --text-code-small: 0.75rem;
+    --text-code-small--line-height: 1.125rem;
+
+    /* Radius: rounded-sm for badges, inputs and code chips; rounded-md for buttons and cards; rounded-full for pills */
+    --radius-sm: 6px;
+    --radius-md: 10px;
+}
+
+/* The class on <html> switches the theme; dark: is rarely needed, because the tokens switch by themselves */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+    body {
+        background-color: var(--hw-ground);
+        color: var(--hw-ink);
+        font-family: var(--font-sans);
+        font-size: var(--text-body);
+        line-height: var(--text-body--line-height);
+        /* Only 400 and 500 are loaded: a heavier weight is shown as Medium, never as a smeared fake bold */
+        font-synthesis-weight: none;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    strong,
+    b {
+        font-weight: 500;
+    }
+
+    /* Everything a developer could copy: commands, keys, tokens, URLs, headers and bodies */
+    code,
+    pre,
+    kbd,
+    samp {
+        font-family: var(--font-mono);
+        font-feature-settings: var(--font-mono--font-feature-settings);
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--hw-focus);
+        outline-offset: 2px;
+    }
+}
+
+/*
+ * Logo draw-on (hopwire-lockup-animated.svg): the line runs from the tail along the back, ear and head,
+ * then the legs and the tail; the wordmark slides in as the line finishes. About 1.4 s, played once
+ * when the element appears. The resting state is the finished drawing.
+ */
+.hwd-s {
+    stroke-dasharray: 1;
+    animation-name: hwd-draw, hwd-on;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1), linear;
+    animation-fill-mode: both;
+}
+
+.hwd-s1 {
+    animation-duration: 0.477s, 0.01s;
+    animation-delay: 0s, 0s;
+}
+
+.hwd-s2 {
+    animation-duration: 0.207s, 0.01s;
+    animation-delay: 0.439s, 0.439s;
+}
+
+.hwd-s3 {
+    animation-duration: 0.266s, 0.01s;
+    animation-delay: 0.63s, 0.63s;
+}
+
+.hwd-s4 {
+    animation-duration: 0.12s, 0.01s;
+    animation-delay: 0.874s, 0.874s;
+}
+
+.hwd-s5 {
+    animation-duration: 0.12s, 0.01s;
+    animation-delay: 0.985s, 0.985s;
+}
+
+.hwd-w {
+    animation: hwd-w 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) 0.95s both;
+}
+
+@keyframes hwd-draw {
+    from {
+        stroke-dashoffset: 1;
+    }
+
+    to {
+        stroke-dashoffset: 0;
+    }
+}
+
+@keyframes hwd-on {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes hwd-w {
+    from {
+        opacity: 0;
+        transform: translateX(-10px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+/*
+ * Loading (hopwire-loading.svg): the rabbit hops along a wire and lights each node it lands on, one hop
+ * every 0.72 s. It runs only while the drawing carries .hwx-run; without the class it is a still frame.
+ */
+.hwx-lit2 {
+    opacity: 0.55;
+}
+
+.hwx-lit3 {
+    opacity: 0.22;
+}
+
+.hwx-ring {
+    transform-box: fill-box;
+    transform-origin: 50% 50%;
+    opacity: 0;
+}
+
+.hwx-hop {
+    transform-box: fill-box;
+    transform-origin: 50% 90%;
+}
+
+.hwx-run .hwx-wire {
+    animation: hwx-scroll 0.72s linear infinite;
+}
+
+.hwx-run .hwx-lit1 {
+    animation:
+        hwx-scroll 0.72s linear infinite,
+        hwx-fade1 0.72s linear infinite;
+}
+
+.hwx-run .hwx-lit2 {
+    animation:
+        hwx-scroll 0.72s linear infinite,
+        hwx-fade2 0.72s linear infinite;
+}
+
+.hwx-run .hwx-lit3 {
+    animation:
+        hwx-scroll 0.72s linear infinite,
+        hwx-fade3 0.72s linear infinite;
+}
+
+.hwx-run .hwx-ring {
+    animation: hwx-ring 0.72s ease-out infinite;
+}
+
+.hwx-run .hwx-hop {
+    animation: hwx-hop 0.72s infinite;
+}
+
+@keyframes hwx-scroll {
+    from {
+        transform: translateX(0);
+    }
+
+    to {
+        transform: translateX(-64px);
+    }
+}
+
+@keyframes hwx-fade1 {
+    from {
+        opacity: 1;
+    }
+
+    to {
+        opacity: 0.55;
+    }
+}
+
+@keyframes hwx-fade2 {
+    from {
+        opacity: 0.55;
+    }
+
+    to {
+        opacity: 0.22;
+    }
+}
+
+@keyframes hwx-fade3 {
+    from {
+        opacity: 0.22;
+    }
+
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes hwx-ring {
+    0% {
+        transform: scale(0.6);
+        opacity: 0.9;
+    }
+
+    55%,
+    100% {
+        transform: scale(2.6);
+        opacity: 0;
+    }
+}
+
+@keyframes hwx-hop {
+    0% {
+        transform: translateY(0) rotate(3deg);
+        animation-timing-function: cubic-bezier(0.25, 0.6, 0.45, 1);
+    }
+
+    50% {
+        transform: translateY(-20px) rotate(-7deg);
+        animation-timing-function: cubic-bezier(0.55, 0, 0.75, 0.4);
+    }
+
+    100% {
+        transform: translateY(0) rotate(3deg);
+    }
+}
+
+/*
+ * Small loading mark (hopwire-mark-loading.svg) for buttons and rows: the mark alone draws itself
+ * every 2.4 s.
+ */
+.hwl {
+    stroke-dasharray: 1;
+    animation-duration: 2.4s;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+}
+
+.hwl-1 {
+    animation-name: hwl-1;
+}
+
+.hwl-2 {
+    animation-name: hwl-2;
+}
+
+.hwl-3 {
+    animation-name: hwl-3;
+}
+
+.hwl-4 {
+    animation-name: hwl-4;
+}
+
+.hwl-5 {
+    animation-name: hwl-5;
+}
+
+@keyframes hwl-1 {
+    0%,
+    0.01% {
+        stroke-dashoffset: 1;
+        opacity: 1;
+    }
+
+    18.94%,
+    79.17% {
+        stroke-dashoffset: 0;
+        opacity: 1;
+    }
+
+    91.67%,
+    100% {
+        stroke-dashoffset: 0;
+        opacity: 0;
+    }
+}
+
+@keyframes hwl-2 {
+    0%,
+    18.94% {
+        stroke-dashoffset: 1;
+        opacity: 0;
+    }
+
+    18.95% {
+        stroke-dashoffset: 1;
+        opacity: 1;
+    }
+
+    27.16%,
+    79.17% {
+        stroke-dashoffset: 0;
+        opacity: 1;
+    }
+
+    91.67%,
+    100% {
+        stroke-dashoffset: 0;
+        opacity: 0;
+    }
+}
+
+@keyframes hwl-3 {
+    0%,
+    27.16% {
+        stroke-dashoffset: 1;
+        opacity: 0;
+    }
+
+    27.17% {
+        stroke-dashoffset: 1;
+        opacity: 1;
+    }
+
+    37.71%,
+    79.17% {
+        stroke-dashoffset: 0;
+        opacity: 1;
+    }
+
+    91.67%,
+    100% {
+        stroke-dashoffset: 0;
+        opacity: 0;
+    }
+}
+
+@keyframes hwl-4 {
+    0%,
+    37.71% {
+        stroke-dashoffset: 1;
+        opacity: 0;
+    }
+
+    37.72% {
+        stroke-dashoffset: 1;
+        opacity: 1;
+    }
+
+    40.56%,
+    79.17% {
+        stroke-dashoffset: 0;
+        opacity: 1;
+    }
+
+    91.67%,
+    100% {
+        stroke-dashoffset: 0;
+        opacity: 0;
+    }
+}
+
+@keyframes hwl-5 {
+    0%,
+    40.56% {
+        stroke-dashoffset: 1;
+        opacity: 0;
+    }
+
+    40.57% {
+        stroke-dashoffset: 1;
+        opacity: 1;
+    }
+
+    41.67%,
+    79.17% {
+        stroke-dashoffset: 0;
+        opacity: 1;
+    }
+
+    91.67%,
+    100% {
+        stroke-dashoffset: 0;
+        opacity: 0;
+    }
+}
+
+/* With reduced motion every one of them is a still frame: the finished drawing */
+@media (prefers-reduced-motion: reduce) {
+    .hwd-s,
+    .hwd-w,
+    .hwl,
+    .hwx-run .hwx-wire,
+    .hwx-run .hwx-lit1,
+    .hwx-run .hwx-lit2,
+    .hwx-run .hwx-lit3,
+    .hwx-run .hwx-ring,
+    .hwx-run .hwx-hop {
+        animation: none !important;
+    }
+}

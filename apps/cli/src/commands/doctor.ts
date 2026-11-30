@@ -1,0 +1,158 @@
+import { access, stat } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { HOPWIRE_YAML_FILE } from '@hopwire/protocol'
+import { accountFile, boundEdge, readAccount } from '../account.js'
+import { loadConfig } from '../config.js'
+import { errorCode } from '../errors.js'
+import { describeProxy, proxyFor } from '../outbound-proxy.js'
+import { printable } from '../output.js'
+import type { BootstrapNode } from '../p2p.js'
+
+export interface DoctorOptions {
+    dataDir: string
+    /** The directory a hopwire.yaml is looked for in */
+    cwd: string
+    /** The version of this CLI */
+    version: string
+    /** With --network: ask the DHT what kind of network this is. Without it nothing leaves the machine */
+    network: boolean
+    /** The DHT to ask instead of the public one; development and tests only */
+    bootstrap?: BootstrapNode[]
+    print: (line: string) => void
+    signal?: AbortSignal
+    /** The environment the proxy variables are read from; process.env when left out */
+    env?: NodeJS.ProcessEnv
+}
+
+/**
+ * `hopwire doctor`: a report about this installation, for the user to read and, when they choose, to paste into a
+ * bug report. It is printed and sent nowhere. It holds no key, no token and no traffic: only versions, whether the
+ * files of the data directory are there and who can read them, where the machine is logged in, and whether the
+ * hopwire.yaml of the working directory can be used.
+ *
+ * Without --network it opens no connection at all. With --network it joins the DHT for a moment (the public one:
+ * its nodes see the IP address of this machine, as with --share) and says whether this network lets two machines
+ * connect directly, which is what private mode needs.
+ */
+export async function doctor(options: DoctorOptions): Promise<void> {
+    const { print, dataDir } = options
+
+    print(`Hopwire      ${options.version}`)
+    print(`Node.js      ${process.version}`)
+    print(`System       ${process.platform} ${process.arch} (${os.release()})`)
+    print(`Data dir     ${printable(dataDir)} (${await entry(dataDir, 0o700)})`)
+    print(
+        `Identity     ${await entry(path.join(dataDir, 'identity.json'), 0o600, 'none yet; the first tunnel or hopwire id creates it')}`
+    )
+    print(`Traffic log  ${await entry(path.join(dataDir, 'store'), 0o700, 'none yet; the first tunnel creates it')}`)
+    print(`Account      ${await account(dataDir)}`)
+    print(`Config       ${await config(options.cwd)}`)
+    print(`Proxy        ${proxy(options.env ?? process.env)}`)
+    print(`Network      ${options.network ? await network(options) : NOT_CHECKED}`)
+    print('')
+    print(
+        options.network
+            ? 'Nothing was sent to us. The network check joined the DHT for a moment; its nodes saw the IP address of this machine.'
+            : 'Nothing was sent anywhere: this report was put together on this machine without a network connection.'
+    )
+    print(
+        'It holds no keys, no tokens and no traffic. If you paste it into a bug report, read it first: the paths can name your user.'
+    )
+}
+
+/**
+ * The HTTP proxy public mode uses for the edge and the control plane, as HTTPS_PROXY and NO_PROXY name it. Read from
+ * the environment only: nothing is sent to the proxy. Its credentials are never printed, the entries of NO_PROXY
+ * neither (they can name internal hosts).
+ */
+function proxy(env: NodeJS.ProcessEnv): string {
+    const noProxy =
+        (env.no_proxy ?? env.NO_PROXY ?? '').trim() === '' ? '' : '; NO_PROXY is set and exempts the hosts it names'
+    try {
+        // Any public https host stands for the edge and the control plane; loopback ones are always reached directly
+        const found = proxyFor(new URL('https://proxy-check.invalid'), { ...env, no_proxy: '', NO_PROXY: '' })
+        return found === null
+            ? `none (HTTPS_PROXY is not set): public mode connects directly${noProxy}`
+            : `${describeProxy(found)}: public mode reaches the edge and the control plane through it; private mode is UDP and does not use it${noProxy}`
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+    }
+}
+
+const NOT_CHECKED =
+    'not checked. hopwire doctor --network tests whether this network allows direct P2P connections; for that it joins the public DHT, whose nodes see your IP address'
+
+/** Whether a file or directory is there, and whether others than its owner can get at it. */
+async function entry(file: string, expected: number, missing = 'missing'): Promise<string> {
+    let mode: number
+    try {
+        mode = (await stat(file)).mode & 0o777
+    } catch (error) {
+        return errorCode(error) === 'ENOENT' ? missing : `cannot be read (${errorCode(error)})`
+    }
+    if (process.platform === 'win32') {
+        // Windows has no owner, group and other bits to report
+        return 'present'
+    }
+    const shown = mode.toString(8).padStart(4, '0')
+    return (mode & 0o077) === 0
+        ? `present, mode ${shown}`
+        : `present, mode ${shown}: others on this machine can get at it; it should be ${expected.toString(8).padStart(4, '0')}`
+}
+
+/** Where the machine is logged in. The API token is never part of the answer. */
+async function account(dataDir: string): Promise<string> {
+    try {
+        const stored = await readAccount(dataDir)
+        if (stored === null) {
+            return 'not logged in (only public mode needs an account)'
+        }
+        const edge = await boundEdge(dataDir)
+        const file = await entry(accountFile(dataDir), 0o600)
+        return printable(
+            `logged in at ${stored.controlPlaneUrl.origin}, edge ${edge === null ? 'not bound yet' : edge.origin}; config.json ${file}`
+        )
+    } catch (error) {
+        return `config.json cannot be used: ${message(error)}`
+    }
+}
+
+/** The hopwire.yaml of the working directory, checked the way hopwire up checks it. */
+async function config(cwd: string): Promise<string> {
+    const file = path.join(cwd, HOPWIRE_YAML_FILE)
+    try {
+        await access(file)
+    } catch {
+        return `no ${HOPWIRE_YAML_FILE} in this directory (only hopwire up needs one)`
+    }
+    try {
+        const loaded = await loadConfig(file, false, HOPWIRE_YAML_FILE)
+        const services = loaded.services.length
+        const open = loaded.services.filter((service) => service.public).length
+        return `${HOPWIRE_YAML_FILE} can be used: ${services} ${services === 1 ? 'service' : 'services'}, ${open} public, P2P sharing ${loaded.share ? (loaded.team ? 'on, for your team only' : 'on') : 'off'}`
+    } catch (error) {
+        return `${HOPWIRE_YAML_FILE} cannot be used: ${message(error)}`
+    }
+}
+
+/** What the DHT says about the network this machine is on. */
+async function network(options: DoctorOptions): Promise<string> {
+    // Loaded only for --network: the one module that creates a DHT node
+    const { probeNetwork } = await import('../p2p.js')
+    const found = await probeNetwork({ bootstrap: options.bootstrap, signal: options.signal })
+    if (found === 'unreachable') {
+        return 'the DHT could not be reached within 15 seconds; private mode with teammates (--share, connect, watch) will not work from this network. A tunnel on this machine alone and public mode do not need the DHT'
+    }
+    if (found === 'open') {
+        return 'direct P2P works: this machine can be reached from outside without hole punching'
+    }
+    if (found === 'consistent') {
+        return 'direct P2P should work: this network keeps one outside port per connection, which is what hole punching needs'
+    }
+    return 'direct P2P will often fail from here: this network picks a new outside port for every destination (a symmetric NAT). It still works when the teammate is on a network that keeps its port; two networks of this kind cannot connect. There is no relay; public mode works from here'
+}
+
+function message(error: unknown): string {
+    return printable(error instanceof Error ? error.message : String(error))
+}

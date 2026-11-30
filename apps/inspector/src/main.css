@@ -1,0 +1,8 @@
+@import 'tailwindcss';
+
+/*
+ * The Hopwire brand layer (docs/design_system.md): the same tokens, fonts and logo motion as the
+ * control plane. The inspector runs offline on 127.0.0.1 under `default-src 'self'`, so the fonts are
+ * bundled with the build and nothing is loaded from another host.
+ */
+@import './brand.css';

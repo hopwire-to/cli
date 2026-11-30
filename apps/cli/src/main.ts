@@ -1,0 +1,63 @@
+import type { CliIo, Running } from './cli.js'
+import { HopwireError, UsageError, unexpectedFailure } from './errors.js'
+import { superviseProcess, type ShutdownSignal } from './supervisor.js'
+
+/** The part of the Node process the command line uses; a test passes its own. */
+export interface MainProcess {
+    /** The arguments after the name of the binary */
+    argv: string[]
+    env: NodeJS.ProcessEnv
+    /** Writes one line to stdout */
+    print(line: string): void
+    /** Writes one line to stderr */
+    error(line: string): void
+    on(signal: ShutdownSignal, listener: () => void): unknown
+    exit(code: number): void
+    /** Standard input; hopwire mcp reads its JSON-RPC messages from it */
+    input?: () => NodeJS.ReadableStream
+    /** Asks on the terminal without showing the answer; undefined when there is no terminal to ask on */
+    promptSecret?: CliIo['promptSecret']
+    /** Opens a page in the user's browser (hopwire login); undefined opens nothing */
+    openBrowser?: CliIo['openBrowser']
+    /** Loads the commands; the real ones by default */
+    load?: () => Promise<{ run(argv: string[], io: CliIo): Promise<Running | null> }>
+}
+
+/**
+ * The whole run of the binary: the command under the signals of the process, and the exit code of a start that
+ * failed. A wrong command line exits with 2 and points to the help, every other failure with 1; each is one
+ * sentence on stderr. A command that is done, or that keeps running, leaves the exit to the process.
+ */
+export async function main(proc: MainProcess): Promise<void> {
+    try {
+        // SIGINT and SIGTERM close everything in order and exit 0, also while the command is still starting; a
+        // second signal exits at once
+        await superviseProcess(
+            async (signal) => {
+                // Loaded under the signal handlers: the commands and what they need take longer to load than all
+                // the rest
+                const { run } = await (proc.load ?? (() => import('./cli.js')))()
+                signal.throwIfAborted()
+                return run(proc.argv, {
+                    print: proc.print,
+                    notice: proc.error,
+                    env: proc.env,
+                    signal,
+                    promptSecret: proc.promptSecret,
+                    openBrowser: proc.openBrowser,
+                    input: proc.input,
+                })
+            },
+            { on: proc.on, exit: proc.exit, error: proc.error }
+        )
+    } catch (error) {
+        // UsageError is a HopwireError: it is asked for first
+        if (error instanceof UsageError) {
+            proc.error(`${error.message}\nRun "hopwire --help" for usage.`)
+            proc.exit(2)
+            return
+        }
+        proc.error(error instanceof HopwireError ? error.message : unexpectedFailure(error))
+        proc.exit(1)
+    }
+}

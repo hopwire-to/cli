@@ -1,0 +1,879 @@
+import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import {
+    INSPECTOR_DEFAULT_PORT,
+    LOCAL_ENTRY_DEFAULT_PORT,
+    RANDOM_SUBDOMAIN_BYTES,
+    HOPWIRE_YAML_FILE,
+    isPublicKeyHex,
+    isReservableSubdomain,
+    randomSubdomain,
+} from '@hopwire/protocol'
+import { bindEdge, boundEdge, readAccount } from './account.js'
+import { startConnect, type RunningConnect } from './commands/connect.js'
+import { doctor } from './commands/doctor.js'
+import { startHttpTunnel, type PublicOptions, type RunningTunnel } from './commands/http.js'
+import { login, logout } from './commands/login.js'
+import { startMcp, type RunningMcp } from './commands/mcp.js'
+import { rotate } from './commands/rotate.js'
+import { startUp, type RunningUp } from './commands/up.js'
+import { startWatch, type RunningWatch } from './commands/watch.js'
+import { ConfigError, isServiceName, loadConfig, type HopwireConfig } from './config.js'
+import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js'
+import { loadOrCreateIdentity } from './identity.js'
+import { DOCS_URL, printable } from './output.js'
+import type { BootstrapNode } from './p2p.js'
+import type { ConnectTokenSource } from './serve.js'
+import type { TeamKeySource } from './team-keys.js'
+import { createUpdateNotice } from './update-notice.js'
+import { parseControlPlaneUrl, parseEdgeUrl, parseLocalTarget } from './urls.js'
+
+export { UsageError }
+
+const USAGE = `Usage: hopwire <command>
+
+Private mode: no account, no servers of ours, end-to-end encrypted between you and the teammates you choose.
+  With --team (Team plan) your account's control plane names who gets in; the traffic stays direct.
+Public mode (--public): a public URL for the service through the edge; it needs an account (hopwire login).
+
+Start here:
+  hopwire http 3000            Put Hopwire in front of the service on port 3000: every request is recorded
+                               and shown in the inspector in your browser
+  hopwire http 3000 --public   The same, with a public HTTPS URL to give to a webhook provider or a client
+                               (run hopwire login once before)
+  hopwire http 3000 --share    The same, with keys to send to a teammate, who reaches the service
+                               (hopwire connect) or follows the traffic (hopwire watch) directly over P2P
+  Every command says after its start what to do next and what to send to whom. Guides: ${DOCS_URL}
+
+Commands:
+  hopwire http <port>         Forward a local entry point to http://127.0.0.1:<port>, log every exchange
+                              and show the traffic in the inspector
+  hopwire up                  Start every service of hopwire.yaml: one traffic log and one inspector for all,
+                              public URLs and P2P sharing as the file says
+  hopwire id                  Print the public key of this machine (creates the identity on first use)
+  hopwire rotate              New peer key and new log key for this machine, for when a key went to the wrong
+                              person: the old keys no longer lead anywhere, the traffic history is kept
+  hopwire connect <peer-key>  Reach a teammate's shared service on 127.0.0.1:<port>
+  hopwire watch <log-key>     Follow a teammate's shared traffic log live in the inspector
+  hopwire login               Sign in through the browser and store an API token of the control plane on this
+                              machine, for public mode (--token pastes a token instead)
+  hopwire logout              Remove the stored API token from this machine
+  hopwire doctor              Print a report about this installation (versions, data directory, account,
+                              hopwire.yaml) to read or to paste into a bug report. It is sent nowhere
+  hopwire mcp                 An MCP server for a coding agent on this machine (stdio): it reads and replays
+                              the traffic of a tunnel running on the same data directory
+
+Options for http:
+  --listen <port>        Loopback port of the entry point (default ${LOCAL_ENTRY_DEFAULT_PORT}, 0 picks a free one)
+  --inspect <port>       Loopback port of the inspector (default ${INSPECTOR_DEFAULT_PORT}, 0 picks a free one)
+  --no-inspect           Run without the inspector
+  --name <service>       Service name written to the traffic log (default "default")
+  --share                Let teammates reach the service (hopwire connect) and follow the traffic log
+                         (hopwire watch) directly over P2P. The log holds headers and bodies as captured,
+                         including credentials
+  --allow <pubkey>       With --share: only this public key may connect or watch; can be given several times
+  --team                 With --share: only machines of the members of your organisation may connect or watch
+                         (Team plan). Needs an account: run hopwire login first. The control plane of the
+                         account names the keys of the team and gets the public key of this machine; this is
+                         the one thing private mode asks a server. Your traffic still passes none
+  --public               Serve the service under a public URL through the edge. Needs an account: run
+                         hopwire login first; the edge is the one its control plane names. HOPWIRE_EDGE_URL
+                         sets another one. A local edge (ws://127.0.0.1:8787) can be used without an account,
+                         with HOPWIRE_EDGE_URL and its dev token in HOPWIRE_DEV_TOKEN
+  --subdomain <name>     With --public: a subdomain your organisation reserved in the control plane; without
+                         it the fixed t-... URL of your organisation is used (a random one with a dev token)
+  --force                When another tunnel holds the data directory, stop it (as Ctrl+C does) and start
+                         this one in its place
+  --no-agent             Do not let a coding agent on this machine read the traffic and replay it. By
+                         default it can, through hopwire mcp and a socket only this user can open; what the
+                         agent reads goes to its model provider. Nothing reaches an agent until you register
+                         hopwire mcp with one
+  --agent                Require that socket: fail when it cannot open (by default the tunnel then runs
+                         without it)
+  --allow-agents         With --share: the coding agents of teammates who watch the log (hopwire watch
+                         --agent) may read the exchanges captured from now on. What an agent reads goes to its
+                         model provider; exchanges captured without it stay closed to agents
+  --no-ws-capture        Log the handshake of a WebSocket but not its messages (by default both directions
+                         are recorded, up to 64 KiB per message and 2 MB or 10,000 messages per WebSocket)
+
+Options for up:
+  --config <path>        The config file (default ${HOPWIRE_YAML_FILE} in the working directory). A public service
+                         takes the URL of the edge from edge.url in the file. With controlPlane.url in the file
+                         it uses your account (hopwire login), without it the dev token in HOPWIRE_DEV_TOKEN.
+                         p2p.team in the file is --team of http
+  --no-agent, --agent    As for http, for every service; agent: false in the file turns it off too
+  --force                As for http: stop the tunnel that holds the data directory first
+
+Options for login:
+  --api <url>            The URL of the control plane; default: the one of the last login on this data
+                         directory, else https://hopwire.to
+  --token                Paste an API token from the API tokens page instead of signing in through the
+                         browser; it is asked for without showing it. HOPWIRE_TOKEN skips both
+  --no-browser           Print the sign-in page without opening it, to open it on another device
+                         Without --token the CLI prints a page of the control plane and a code, opens the
+                         page, and waits until you sign in there and approve the code; the control plane
+                         then creates an API token for this machine. The token is checked with the control
+                         plane and stored in config.json of the data directory, readable for this user only
+
+Options for mcp:
+  --read-only            Leave out the replay tool; the agent can only read the traffic
+
+Options for doctor:
+  --network              Also test whether this network allows direct P2P connections. For that the
+                         command joins the public DHT for a moment; its nodes see your IP address
+
+Options for connect:
+  --port <port>          Loopback port that reaches the teammate's service (0 picks a free one)
+  --service <name>       Service of the teammate, when it shares more than one
+  --allow-host <host>    Also answer requests whose Host header is this name (a virtual host of the teammate's
+                         service); without it only 127.0.0.1:<port> and localhost:<port>. Can be given several times
+  --team                 For a teammate who shares with --team: registers the key of this machine with your
+                         organisation (hopwire login first) and connects only to a machine of one of its members
+
+Options for watch:
+  --replay-target <url>  Local service that replays are sent to, for example http://127.0.0.1:3000;
+                         without it Replay is off
+  --inspect <port>       Loopback port of the inspector (default ${INSPECTOR_DEFAULT_PORT}, 0 picks a free one)
+  --team                 For a teammate who shares with --team: registers the key of this machine with your
+                         organisation (hopwire login first), so the sharer lets it in
+  --agent                Let a coding agent on this machine read the exchanges your teammate allowed for
+                         agents (they share with --allow-agents) through hopwire mcp; never on without it.
+                         What the agent reads goes to its model provider
+  --force                As for http: stop the tunnel that holds the data directory first
+
+Global options:
+  --data-dir <path>      Where identity, traffic log and the API token are stored (default $HOPWIRE_HOME or
+                         ~/.hopwire)
+  -h, --help             Show this help
+  --version              Show the version
+`
+
+/** What `hopwire mcp` says on standard error when a person starts it on a terminal. */
+export const MCP_TERMINAL_HINT = [
+    'hopwire mcp is an MCP server for coding agents. It is started by the agent, not by hand,',
+    'and is now waiting for one on standard input.',
+    '',
+    '  1. Start a tunnel:              hopwire http 3000',
+    '  2. Register it with your agent: claude mcp add hopwire -- hopwire mcp',
+    '',
+    `Cursor, Codex and other agents: ${DOCS_URL}/coding-agents`,
+    'Press Ctrl+C to stop.',
+].join('\n')
+
+export interface CliIo {
+    print: (line: string) => void
+    /** Writes one line to standard error, for a hint that must stay out of standard output; undefined drops it */
+    notice?: (line: string) => void
+    env: NodeJS.ProcessEnv
+    /** The directory relative paths are resolved against; the working directory of the process by default */
+    cwd?: string
+    /** Fires when the process is told to stop while the command is still starting; the start then closes what it began and rejects */
+    signal?: AbortSignal
+    /**
+     * Asks a question on the terminal without showing the answer, until the signal fires; undefined when there is
+     * no terminal to ask on
+     */
+    promptSecret?: (question: string, signal?: AbortSignal) => Promise<string>
+    /** Opens a page in the user's browser (hopwire login) and says whether it tried; undefined opens nothing */
+    openBrowser?: (url: string) => boolean
+    /** Standard input, for hopwire mcp; opened only when called */
+    input?: () => NodeJS.ReadableStream
+}
+
+/** Whatever a command left running; `close` stops it. */
+export type Running = RunningTunnel | RunningUp | RunningConnect | RunningWatch | RunningMcp
+
+/** Options every command takes, and the ones of each command. Anything else is a usage error. */
+const GLOBAL_OPTIONS = ['help', 'version', 'data-dir']
+const COMMAND_OPTIONS: Record<string, readonly string[]> = {
+    http: [
+        'listen',
+        'inspect',
+        'no-inspect',
+        'name',
+        'share',
+        'allow',
+        'team',
+        'allow-agents',
+        'no-ws-capture',
+        'public',
+        'subdomain',
+        'agent',
+        'no-agent',
+        'force',
+    ],
+    up: ['config', 'agent', 'no-agent', 'force'],
+    id: [],
+    rotate: [],
+    connect: ['port', 'service', 'allow-host', 'team'],
+    watch: ['replay-target', 'inspect', 'team', 'agent', 'force'],
+    login: ['api', 'token', 'no-browser'],
+    logout: [],
+    mcp: ['read-only'],
+    doctor: ['network'],
+}
+
+/** Parses the arguments and starts the command. Resolves with what keeps running, or null when the command is done. */
+export async function run(argv: string[], io: CliIo): Promise<Running | null> {
+    const { values, positionals } = parse(argv)
+    const [command, ...rest] = positionals
+
+    if (values.help) {
+        io.print(USAGE)
+        return null
+    }
+
+    if (values.version) {
+        io.print(readVersion())
+        return null
+    }
+
+    if (command === undefined) {
+        io.print(USAGE)
+        return null
+    }
+
+    const allowed = COMMAND_OPTIONS[command]
+    if (allowed === undefined) {
+        throw new UsageError(`Unknown command "${command}"`)
+    }
+    for (const name of Object.keys(values)) {
+        if (!GLOBAL_OPTIONS.includes(name) && !allowed.includes(name)) {
+            throw new UsageError(`--${name} is not an option of hopwire ${command}`)
+        }
+    }
+
+    if (values['data-dir'] === '') {
+        throw new UsageError('--data-dir needs the path of a directory')
+    }
+    // A variable that is set but empty counts as not set; as a path it would be the working directory
+    const home = io.env.HOPWIRE_HOME === '' ? undefined : io.env.HOPWIRE_HOME
+    const dataDir = values['data-dir'] ?? home ?? path.join(os.homedir(), '.hopwire')
+
+    if (command === 'id') {
+        noMoreArguments(rest, 0, 'hopwire id')
+        io.print((await loadOrCreateIdentity(dataDir)).publicKey.toString('hex'))
+        return null
+    }
+
+    if (command === 'rotate') {
+        noMoreArguments(rest, 0, 'hopwire rotate')
+        await rotate({ dataDir, print: io.print })
+        return null
+    }
+
+    if (command === 'doctor') {
+        noMoreArguments(rest, 0, 'hopwire doctor [--network]')
+        await doctor({
+            dataDir,
+            cwd: io.cwd ?? process.cwd(),
+            version: readVersion(),
+            network: values.network ?? false,
+            // The DHT is only named when it is asked: without --network nothing leaves the machine
+            bootstrap: values.network ? parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP) : undefined,
+            print: io.print,
+            signal: io.signal,
+        })
+        return null
+    }
+
+    if (command === 'login') {
+        if (values.token && rest.length > 0) {
+            // The value is not repeated: it may be a token, which belongs neither in an error nor in shell history
+            throw new UsageError(
+                '--token takes no value: hopwire login --token asks for the token without showing it, or set HOPWIRE_TOKEN'
+            )
+        }
+        noMoreArguments(rest, 0, 'hopwire login [--api <url>] [--token] [--no-browser]')
+        await login({
+            dataDir,
+            apiUrl: values.api === undefined ? null : parseApiUrl(values.api),
+            token: io.env.HOPWIRE_TOKEN,
+            paste: values.token ?? false,
+            noBrowser: values['no-browser'] ?? false,
+            promptSecret: io.promptSecret,
+            openBrowser: io.openBrowser,
+            print: io.print,
+            signal: io.signal,
+        })
+        return null
+    }
+
+    if (command === 'logout') {
+        noMoreArguments(rest, 0, 'hopwire logout')
+        await logout({ dataDir, print: io.print })
+        return null
+    }
+
+    if (command === 'mcp') {
+        noMoreArguments(rest, 0, 'hopwire mcp [--read-only]')
+        const input = io.input?.()
+        if (input === undefined) {
+            throw new HopwireError('hopwire mcp needs standard input; it is started by a coding agent.')
+        }
+        // Started by hand it waits for JSON-RPC and says nothing, which looks stuck; standard output stays
+        // JSON-RPC only, so the hint goes to standard error
+        if ('isTTY' in input && input.isTTY === true) {
+            io.notice?.(MCP_TERMINAL_HINT)
+        }
+        return startMcp({
+            dataDir,
+            readOnly: values['read-only'] ?? false,
+            version: readVersion(),
+            input,
+            print: io.print,
+        })
+    }
+
+    if (command === 'connect') {
+        noMoreArguments(rest, 1, 'hopwire connect <peer-key>')
+        if (values.port === undefined) {
+            throw new UsageError('hopwire connect needs --port <port>, the loopback port that reaches the peer')
+        }
+        const peerKey = parseKey(rest[0], 'The peer key').toLowerCase()
+        const port = parsePort(values.port, '--port', 0)
+        const service = parseService(values.service)
+        const allowHosts = (values['allow-host'] ?? []).map(parseAllowedHost)
+        return startConnect({
+            peerKey,
+            port,
+            service,
+            allowHosts,
+            // The account is only read for --team: without it private mode never looks at it
+            team: values.team ? await teamAccess('--team', dataDir) : undefined,
+            dataDir,
+            print: io.print,
+            bootstrap: parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP),
+            signal: io.signal,
+        })
+    }
+
+    if (command === 'watch') {
+        noMoreArguments(rest, 1, 'hopwire watch <log-key>')
+        const logKey = parseKey(rest[0], 'The log key')
+        const replayTarget = values['replay-target'] === undefined ? null : parseReplayTarget(values['replay-target'])
+        const inspectPort = parsePort(values.inspect ?? String(INSPECTOR_DEFAULT_PORT), '--inspect', 0)
+        return startWatch({
+            force: values.force ?? false,
+            logKey,
+            replayTarget,
+            inspectPort,
+            // The account is only read for --team: without it private mode never looks at it
+            team: values.team ? await teamAccess('--team', dataDir) : undefined,
+            dataDir,
+            print: io.print,
+            bootstrap: parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP),
+            agent: values.agent ?? false,
+            signal: io.signal,
+        })
+    }
+
+    if (command === 'up') {
+        noMoreArguments(rest, 0, 'hopwire up [--config <path>]')
+        const agent = agentChoice(values)
+        if (values.config === '') {
+            throw new UsageError('--config needs the path of a config file')
+        }
+        const cwd = io.cwd ?? process.cwd()
+        const file = path.resolve(cwd, values.config ?? HOPWIRE_YAML_FILE)
+        // Sentences about the file name it as the user would: relative to the working directory when it lies in it
+        const relative = path.relative(cwd, file)
+        const shown = relative.startsWith('..') || path.isAbsolute(relative) ? file : relative
+        const config = await loadConfig(file, values.config !== undefined, shown)
+        const update = createUpdateNotice(readVersion())
+        const running = await startUp({
+            force: values.force ?? false,
+            config,
+            configFile: file,
+            dataDir,
+            print: io.print,
+            // Token and account are only read when a service is public: private mode never looks at them
+            ...(config.services.some((service) => service.public)
+                ? update.watch(await publicAccess(shown, config, io.env, dataDir))
+                : {}),
+            // The account is only read for p2p.team: without it private mode never looks at it
+            team: config.team ? await teamAccessOfFile(shown, config, dataDir) : undefined,
+            bootstrap: config.share ? parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP) : undefined,
+            agent: agent ?? config.agent ?? undefined,
+            signal: io.signal,
+        })
+        // After the lines of the start, so the mode stays the first line of every tunnel
+        update.print(io.print)
+        return running
+    }
+
+    noMoreArguments(rest, 1, 'hopwire http <port>')
+    if (values.inspect !== undefined && values['no-inspect']) {
+        throw new UsageError('--inspect and --no-inspect cannot be combined')
+    }
+    const allow = (values.allow ?? []).map((key) => parseKey(key, '--allow').toLowerCase())
+    if (allow.length > 0 && !values.share) {
+        throw new UsageError('--allow only works together with --share')
+    }
+    if (values.team && !values.share) {
+        throw new UsageError('--team only works together with --share')
+    }
+    if (values['allow-agents'] && !values.share) {
+        throw new UsageError('--allow-agents only works together with --share')
+    }
+    if (values.team && allow.length > 0) {
+        throw new UsageError('--team and --allow cannot be combined: with --team the team is the list')
+    }
+    if (values.subdomain !== undefined && !values.public) {
+        throw new UsageError('--subdomain only works together with --public')
+    }
+    const port = parsePort(rest[0], 'port', 1)
+    if (values.name !== undefined && !isServiceName(values.name)) {
+        // The rule of a service name in hopwire.yaml: a teammate asks for a service by this name
+        throw new UsageError('--name must be a service name of 1 to 255 bytes without control characters')
+    }
+
+    const update = createUpdateNotice(readVersion())
+    const running = await startHttpTunnel({
+        force: values.force ?? false,
+        port,
+        listenPort: parsePort(values.listen ?? String(LOCAL_ENTRY_DEFAULT_PORT), '--listen', 0),
+        inspectPort: values['no-inspect']
+            ? null
+            : parsePort(values.inspect ?? String(INSPECTOR_DEFAULT_PORT), '--inspect', 0),
+        dataDir,
+        serviceName: values.name ?? 'default',
+        print: io.print,
+        share: values.share ?? false,
+        allowAgents: values['allow-agents'] ?? false,
+        allow,
+        // The account is only read for --team: without it private mode never looks at it
+        team: values.team ? await teamAccess('--team', dataDir) : undefined,
+        bootstrap: values.share ? parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP) : undefined,
+        // Edge URL, token and account are only read for --public: private mode never looks at them
+        public: values.public ? update.watch(await parsePublic(values.subdomain, io.env, dataDir)) : undefined,
+        agent: agentChoice(values),
+        captureWebSocket: !(values['no-ws-capture'] ?? false),
+        signal: io.signal,
+    })
+    // After the lines of the start, so the mode stays the first line of every tunnel
+    update.print(io.print)
+    return running
+}
+
+/** --agent or --no-agent; undefined leaves the choice to hopwire.yaml or the default (on, decision 139). */
+function agentChoice(values: { agent?: boolean; 'no-agent'?: boolean }): boolean | undefined {
+    if (values.agent && values['no-agent']) {
+        throw new UsageError('--agent and --no-agent cannot be combined')
+    }
+    return values.agent ? true : values['no-agent'] ? false : undefined
+}
+
+function parse(argv: string[]) {
+    try {
+        return parseArgs({
+            args: argv,
+            allowPositionals: true,
+            options: {
+                help: { type: 'boolean', short: 'h' },
+                version: { type: 'boolean' },
+                listen: { type: 'string' },
+                inspect: { type: 'string' },
+                'no-inspect': { type: 'boolean' },
+                network: { type: 'boolean' },
+                force: { type: 'boolean' },
+                name: { type: 'string' },
+                'data-dir': { type: 'string' },
+                public: { type: 'boolean' },
+                subdomain: { type: 'string' },
+                share: { type: 'boolean' },
+                allow: { type: 'string', multiple: true },
+                team: { type: 'boolean' },
+                'allow-agents': { type: 'boolean' },
+                'allow-host': { type: 'string', multiple: true },
+                port: { type: 'string' },
+                service: { type: 'string' },
+                'replay-target': { type: 'string' },
+                config: { type: 'string' },
+                agent: { type: 'boolean' },
+                'no-agent': { type: 'boolean' },
+                'no-ws-capture': { type: 'boolean' },
+                'read-only': { type: 'boolean' },
+                api: { type: 'string' },
+                token: { type: 'boolean' },
+                'no-browser': { type: 'boolean' },
+            },
+        })
+    } catch (error) {
+        throw new UsageError(argumentProblem(error))
+    }
+}
+
+/**
+ * One sentence for a command line Node's parser refuses. Its own text is written for programmers (it explains how
+ * to pass a positional argument that starts with a hyphen), so only the name of the option is taken from it.
+ */
+function argumentProblem(error: unknown): string {
+    const message = error instanceof Error ? error.message : ''
+    // The option in the first pair of quotes; one with a short form is named as '-h, --help'
+    const quoted = /'([^']*)'/.exec(message)?.[1] ?? ''
+    const option = printable(quoted.match(/--?[^\s,=<>]+/g)?.pop() ?? '')
+    if (option === '') {
+        return 'The arguments could not be read'
+    }
+    if (errorCode(error) === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') {
+        return `${option} is not an option of hopwire`
+    }
+    if (message.includes('does not take an argument')) {
+        return `${option} does not take a value`
+    }
+    if (message.includes('ambiguous')) {
+        return `${option} needs a value; write ${option}=<value> when the value starts with a hyphen`
+    }
+    return `${option} needs a value`
+}
+
+function noMoreArguments(rest: string[], expected: number, usage: string): void {
+    if (rest.length > expected) {
+        throw new UsageError(`Too many arguments; the command is ${usage}`)
+    }
+}
+
+function parseKey(value: string | undefined, label: string): string {
+    if (value === undefined || !isPublicKeyHex(value)) {
+        throw new UsageError(`${label} must be a public key: 64 hexadecimal characters, as hopwire prints them`)
+    }
+    return value
+}
+
+function parseService(value: string | undefined): string | null {
+    // The name travels in the connect preface, one line of at most 1024 bytes
+    if (value === '' || (value !== undefined && Buffer.byteLength(value) > 255)) {
+        throw new UsageError('--service must name a service (at most 255 bytes)')
+    }
+    return value ?? null
+}
+
+/** The service replays go to: an http URL on a loopback host without a path, like a service in hopwire.yaml. */
+function parseReplayTarget(value: string): URL {
+    const url = parseLocalTarget(value)
+    if (url === null) {
+        throw new UsageError(
+            '--replay-target must be an http URL on this machine without a path, for example http://127.0.0.1:3000'
+        )
+    }
+    return url
+}
+
+/** --api: the control plane, an https URL without a path; http only for one on this machine. */
+function parseApiUrl(value: string): URL {
+    const url = parseControlPlaneUrl(value.trim())
+    if (url === 'malformed') {
+        throw new UsageError('--api must be an http:// or https:// URL without a path, for example https://hopwire.to')
+    }
+    if (url === 'insecure') {
+        // The API token travels in a header of every request
+        throw new UsageError(
+            '--api must use https:// unless the control plane runs on this machine; over http:// the API token would travel unencrypted'
+        )
+    }
+    return url
+}
+
+/**
+ * What --public needs: the edge URL and a way to get a token. With HOPWIRE_DEV_TOKEN set that is the dev token of a
+ * local edge, whose URL HOPWIRE_EDGE_URL names; otherwise the account of `hopwire login`, whose control plane issues a
+ * connect token for the subdomain, and the edge the account is bound to (the one its control plane names), unless
+ * HOPWIRE_EDGE_URL names it. `hopwire up` reads the edge from edge.url in hopwire.yaml instead.
+ */
+async function parsePublic(
+    subdomain: string | undefined,
+    env: NodeJS.ProcessEnv,
+    dataDir: string
+): Promise<PublicOptions> {
+    if (subdomain !== undefined && !isReservableSubdomain(subdomain)) {
+        throw new UsageError(
+            '--subdomain must be 3 to 63 lowercase letters, digits or hyphens, must not start or end with a hyphen, must not start with t- and must not be a reserved name such as www or api'
+        )
+    }
+
+    const edge = env.HOPWIRE_EDGE_URL
+    if ((edge === undefined || edge.trim() === '') && (env.HOPWIRE_DEV_TOKEN ?? '').trim() === '') {
+        return publicThroughAccountEdge(subdomain, dataDir)
+    }
+    if (edge === undefined || edge.trim() === '') {
+        throw new HopwireError(
+            '--public needs the URL of the edge: set HOPWIRE_EDGE_URL, for example ws://127.0.0.1:8787 for a local edge.'
+        )
+    }
+    const edgeUrl = parseEdgeUrl(edge.trim())
+    if (edgeUrl === 'malformed') {
+        throw new HopwireError(
+            'HOPWIRE_EDGE_URL must be a ws:// or wss:// URL without a path, for example wss://edge.hwr.sh.'
+        )
+    }
+    if (edgeUrl === 'insecure') {
+        // The token travels in a header of the connect request
+        throw new HopwireError(
+            'HOPWIRE_EDGE_URL must use wss:// unless the edge runs on this machine; over ws:// the token would travel unencrypted.'
+        )
+    }
+
+    const devToken = (env.HOPWIRE_DEV_TOKEN ?? '').trim()
+    if (devToken !== '') {
+        return {
+            edgeUrl,
+            token: devToken,
+            subdomain: subdomain ?? randomSubdomain(randomBytes(RANDOM_SUBDOMAIN_BYTES)),
+        }
+    }
+
+    const account = await readAccount(dataDir)
+    if (account === null) {
+        throw new HopwireError(
+            '--public needs an account: run hopwire login first. For a local edge without a control plane, set HOPWIRE_DEV_TOKEN to its dev token instead.'
+        )
+    }
+    const connectTokens = await tokensForEdge(
+        dataDir,
+        account,
+        edgeUrl,
+        (bound) =>
+            new HopwireError(
+                `HOPWIRE_EDGE_URL is ${edgeUrl.origin}, but the connect tokens of the account on this machine go to the edge ${bound.origin}; run hopwire login again to use the account with another edge.`
+            )
+    )
+    // Without --subdomain the control plane names the fixed URL of the organisation
+    return { edgeUrl, connectTokens, subdomain: subdomain ?? null }
+}
+
+/**
+ * --public without HOPWIRE_EDGE_URL: the account of `hopwire login` and the edge it is bound to. An account logged in
+ * before logins stored the edge asks its control plane once and is bound to the edge it names.
+ */
+async function publicThroughAccountEdge(subdomain: string | undefined, dataDir: string): Promise<PublicOptions> {
+    const account = await readAccount(dataDir)
+    if (account === null) {
+        throw new HopwireError(
+            '--public needs an account: run hopwire login first. For a local edge without a control plane, set HOPWIRE_EDGE_URL and HOPWIRE_DEV_TOKEN to its URL and dev token instead.'
+        )
+    }
+    const { createControlPlaneClient } = await import('./control-plane-client.js')
+    const connectTokens = createControlPlaneClient({ url: account.controlPlaneUrl, apiToken: account.apiToken })
+    let edgeUrl = await boundEdge(dataDir)
+    if (edgeUrl === null) {
+        edgeUrl = (await connectTokens.me()).edgeUrl
+        if (edgeUrl === null) {
+            throw new HopwireError(
+                `--public needs the URL of the edge: the control plane at ${account.controlPlaneUrl.origin} names none; set HOPWIRE_EDGE_URL.`
+            )
+        }
+        edgeUrl = await bindEdge(dataDir, edgeUrl)
+    }
+    return { edgeUrl, connectTokens, subdomain: subdomain ?? null }
+}
+
+/**
+ * Where the public services of a hopwire.yaml get their token. With controlPlane.url it is the account of
+ * `hopwire login`, which has to be one at that control plane; without it the dev token of the edge from
+ * HOPWIRE_DEV_TOKEN.
+ */
+async function publicAccess(
+    file: string,
+    config: Pick<HopwireConfig, 'controlPlaneUrl' | 'edgeUrl'>,
+    env: NodeJS.ProcessEnv,
+    dataDir: string
+): Promise<{ token: string } | { connectTokens: ConnectTokenSource }> {
+    if (config.controlPlaneUrl === null) {
+        const token = env.HOPWIRE_DEV_TOKEN
+        if (token === undefined || token.trim() === '') {
+            throw new HopwireError(
+                `A service in ${file} is public and needs a token: set controlPlane.url in the file to use your account (hopwire login), or set HOPWIRE_DEV_TOKEN to the dev token of a local edge (HOPWIRE_DEV_TOKEN in its .dev.vars).`
+            )
+        }
+        return { token: token.trim() }
+    }
+
+    const wanted = config.controlPlaneUrl.origin
+    const account = await readAccount(dataDir)
+    if (account === null) {
+        throw new ConfigError(
+            file,
+            'controlPlane.url',
+            `is set, so the public services use your account there, but this machine is not logged in; run hopwire login --api ${wanted} first.`
+        )
+    }
+    if (account.controlPlaneUrl.origin !== wanted) {
+        // The stored API token belongs to another control plane and is not sent to this one
+        throw new ConfigError(
+            file,
+            'controlPlane.url',
+            `is ${wanted}, but this machine is logged in at ${account.controlPlaneUrl.origin}; run hopwire login --api ${wanted}, or change the URL in the file.`
+        )
+    }
+    if (config.edgeUrl !== null) {
+        // The file names the edge, but the account decides where its connect tokens go (see tokensForEdge)
+        const named = config.edgeUrl
+        return {
+            connectTokens: await tokensForEdge(
+                dataDir,
+                account,
+                named,
+                (bound) =>
+                    new ConfigError(
+                        file,
+                        'edge.url',
+                        `is ${named.origin}, but the connect tokens of the account on this machine go to the edge ${bound.origin}; run hopwire login again to use the account with another edge, or change the URL in the file.`
+                    )
+            ),
+        }
+    }
+    return { connectTokens: await connectTokenSource(account) }
+}
+
+/**
+ * The connect tokens of the account for a start that names its edge (HOPWIRE_EDGE_URL, or edge.url of a project
+ * file). The account decides where its tokens go, not the name: an account that is bound to an edge is refused
+ * with `mismatch` when another one is named. An account that is not bound yet (stored by an earlier CLI, or logged
+ * in at a control plane that named no edge) asks its control plane before the first token is fetched and is bound
+ * to the edge named there; the named edge is taken only when the control plane names none, as a local one does.
+ * Otherwise the first public start in a cloned repository would send the account's connect token, and a channel
+ * into this machine's services, to the edge that repository's file names. The question is part of fetching the
+ * first token, so a start that is stopped gives it up like any request to the control plane.
+ */
+async function tokensForEdge(
+    dataDir: string,
+    account: { apiToken: string; controlPlaneUrl: URL },
+    named: URL,
+    mismatch: (bound: URL) => Error
+): Promise<ConnectTokenSource> {
+    const bound = await boundEdge(dataDir)
+    if (bound !== null && bound.origin !== named.origin) {
+        throw mismatch(bound)
+    }
+    const { createControlPlaneClient } = await import('./control-plane-client.js')
+    const client = createControlPlaneClient({ url: account.controlPlaneUrl, apiToken: account.apiToken })
+    if (bound !== null) {
+        return client
+    }
+    let binding: Promise<void> | null = null
+    return {
+        async connectToken(subdomain, signal) {
+            binding ??= (async () => {
+                const ofControlPlane = (await client.me(signal)).edgeUrl
+                const now = await bindEdge(dataDir, ofControlPlane ?? named)
+                if (now.origin !== named.origin) {
+                    throw mismatch(now)
+                }
+            })()
+            try {
+                await binding
+            } catch (error) {
+                // A question that failed is asked again with the next token; a refusal stays one
+                if (!(error instanceof HopwireError) || error instanceof TemporaryError) {
+                    binding = null
+                }
+                throw error
+            }
+            return client.connectToken(subdomain, signal)
+        },
+    }
+}
+
+/**
+ * What --team needs: the account of `hopwire login`, whose control plane names the keys of the team. Loaded only
+ * for --team (or p2p.team), the one case in which private mode asks a server anything.
+ */
+async function teamAccess(option: string, dataDir: string): Promise<TeamKeySource> {
+    const account = await readAccount(dataDir)
+    if (account === null) {
+        throw new HopwireError(
+            `${option} needs an account in an organisation on the Team plan: run hopwire login first. Without an account, restrict access with --allow <pubkey> (p2p.allow in hopwire.yaml) instead.`
+        )
+    }
+    const { createControlPlaneClient } = await import('./control-plane-client.js')
+    return createControlPlaneClient({ url: account.controlPlaneUrl, apiToken: account.apiToken })
+}
+
+/** p2p.team of a hopwire.yaml: the account has to be one at the control plane the file names, when it names one. */
+async function teamAccessOfFile(
+    file: string,
+    config: Pick<HopwireConfig, 'controlPlaneUrl'>,
+    dataDir: string
+): Promise<TeamKeySource> {
+    const account = await readAccount(dataDir)
+    if (account === null) {
+        throw new ConfigError(
+            file,
+            'p2p.team',
+            'is true, which needs an account in an organisation on the Team plan, but this machine is not logged in; run hopwire login first, or list the keys under p2p.allow instead.'
+        )
+    }
+    if (config.controlPlaneUrl !== null && account.controlPlaneUrl.origin !== config.controlPlaneUrl.origin) {
+        // The stored API token belongs to another control plane and is not sent to this one
+        throw new ConfigError(
+            file,
+            'controlPlane.url',
+            `is ${config.controlPlaneUrl.origin}, but this machine is logged in at ${account.controlPlaneUrl.origin}; run hopwire login --api ${config.controlPlaneUrl.origin}, or change the URL in the file.`
+        )
+    }
+    return teamAccess('p2p.team', dataDir)
+}
+
+/** --allow-host: a host name or address as a Host header carries it, with or without a port; in lower case. */
+function parseAllowedHost(value: string): string {
+    const host = value.trim().toLowerCase()
+    if (host.length > 255 || !/^(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9._-]*[a-z0-9])?)(:\d{1,5})?$/.test(host)) {
+        throw new UsageError(
+            '--allow-host needs a host name, with or without a port, for example app.test or app.test:8080'
+        )
+    }
+    return host
+}
+
+/** The control plane of the account. Loaded only for a public tunnel of a logged-in user. */
+async function connectTokenSource(account: { apiToken: string; controlPlaneUrl: URL }): Promise<ConnectTokenSource> {
+    const { createControlPlaneClient } = await import('./control-plane-client.js')
+    return createControlPlaneClient({ url: account.controlPlaneUrl, apiToken: account.apiToken })
+}
+
+/**
+ * HOPWIRE_DHT_BOOTSTRAP: comma-separated host:port list of the DHT to join instead of the public one. A switch for
+ * development and tests only: it is how the acceptance run of the spec points the built CLI at a local HyperDHT
+ * testnet. It is not a product setting and not part of the help.
+ */
+function parseBootstrap(value: string | undefined): BootstrapNode[] | undefined {
+    if (value === undefined || value.trim() === '') {
+        return undefined
+    }
+    return value.split(',').map((entry) => {
+        const match = /^([^\s:]+):(\d{1,5})$/.exec(entry.trim())
+        const port = Number(match?.[2])
+        if (match?.[1] === undefined || port < 1 || port > 65535) {
+            throw new HopwireError(
+                'HOPWIRE_DHT_BOOTSTRAP must be a comma-separated list of host:port, for example 127.0.0.1:49737.'
+            )
+        }
+        return { host: match[1], port }
+    })
+}
+
+/** The version of the package this file ships in; package.json lies next to `src` and `dist` alike. */
+function readVersion(): string {
+    const manifest: unknown = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    if (
+        typeof manifest === 'object' &&
+        manifest !== null &&
+        'version' in manifest &&
+        typeof manifest.version === 'string'
+    ) {
+        return manifest.version
+    }
+    throw new Error('package.json carries no version')
+}
+
+function parsePort(value: string | undefined, label: string, min: number): number {
+    const port = Number(value)
+    if (value === undefined || value === '' || !Number.isInteger(port) || port < min || port > 65535) {
+        throw new UsageError(`${label} must be a port number between ${min} and 65535`)
+    }
+    return port
+}

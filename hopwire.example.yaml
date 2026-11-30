@@ -1,0 +1,74 @@
+# Project config of `hopwire up`: every local service of a project in one file.
+#
+# Copy it to hopwire.yaml in the project directory (git-ignored here, because auth.basic holds a password) and run
+# `hopwire up`, or keep another name and run `hopwire up --config <path>`.
+# Unknown keys, another version, a local URL that is not on this machine or a malformed subdomain stop `hopwire up`
+# with the path of the offending field, for example "services.api.local".
+
+# The one version of this format.
+version: 1
+
+# The inspector shows the traffic of all services: http://127.0.0.1:<port>. Default 4040; 0 picks a free port.
+inspector:
+    port: 4040
+
+# A coding agent on this machine can read the traffic and replay it through `hopwire mcp` (on by default).
+# Uncomment to turn that off for every service, as --no-agent does.
+# agent: false
+
+# The messages of WebSockets are recorded after their handshake (on by default, up to 64 KiB per message and 2 MB or
+# 10,000 messages per WebSocket). Uncomment to record the handshake only, as --no-ws-capture does.
+# capture:
+#     websocket: false
+
+# The edge that serves the public URLs. Needed as soon as one service has `public: true`.
+# Local development: `npm run dev --workspace @hopwire/edge` listens on ws://127.0.0.1:8787.
+# Anything that is not on this machine has to be wss://.
+edge:
+    url: ws://127.0.0.1:8787
+
+# The control plane that issues connect tokens for public services. It has to be the one this machine is logged in
+# to (`hopwire login --api <url>`); a subdomain below then has to be reserved by the organisation the API token acts
+# in, and a public service without one is served under the fixed URL of that organisation. Without this key, public services use the dev token of a
+# local edge from the environment variable HOPWIRE_DEV_TOKEN.
+# controlPlane:
+#     url: http://localhost:8089
+
+# Private mode: direct P2P with teammates, no account, no servers of ours.
+p2p:
+    # true announces the traffic log (`hopwire watch <log-key>`) and lets teammates reach every service below
+    # (`hopwire connect <peer-key> --port <port> --service <name>`). The shared log holds headers and bodies as
+    # captured, including credentials.
+    share: false
+    # Only these public keys may watch and connect (each teammate prints theirs with `hopwire id`).
+    # Without the list everyone who has the keys gets in.
+    # allow:
+    #     - 0000000000000000000000000000000000000000000000000000000000000000
+    # Instead of the list: only machines of the members of your organisation (Team plan, `hopwire login`).
+    # The control plane of your account then names the keys of the team; your traffic still passes no server.
+    # team: true
+
+# One entry per local service; the name shows in the inspector and is what a teammate passes to --service.
+# Every service gets a loopback entry point, counted up from 4041 in the order of this file (the port of the
+# inspector is left out).
+services:
+    # Private: reachable through its entry point, and by teammates when p2p.share is true.
+    web:
+        # An http URL on this machine without a path.
+        local: http://127.0.0.1:3000
+
+    # Public under a subdomain of its own, and only for those who know user and password.
+    api:
+        local: http://127.0.0.1:8080
+        public: true
+        # 3 to 63 lowercase letters, digits or hyphens; not starting with t-, not a reserved name such as www.
+        subdomain: demo-api
+        auth:
+            # user:password, asked for by the edge (HTTP Basic Auth) before a request reaches this machine.
+            # Replace the placeholder before the URL goes to anyone.
+            basic: demo:change-me
+
+    # Public without a subdomain: a random t-... name is used, new on every start.
+    hooks:
+        local: http://127.0.0.1:4000
+        public: true

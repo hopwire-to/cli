@@ -1,0 +1,62 @@
+# Publishes the CLI to npm as "hopwire", with provenance. Started by pushing a tag v<version> on main, for example:
+#   git tag v0.1.7 && git push origin v0.1.7
+# No token: npm trusts this workflow through OpenID Connect (trusted publishing). The package's settings on npmjs.com
+# name the publisher: GitHub Actions, organisation hopwire-to, repository cli, workflow release.yml, environment npm.
+name: Release
+
+on:
+    push:
+        tags: ['v*']
+
+permissions:
+    contents: read
+    id-token: write # the OIDC token npm exchanges for a short-lived publish credential, and signs the provenance
+
+concurrency:
+    group: release
+    cancel-in-progress: false
+
+jobs:
+    publish:
+        name: Publish hopwire to npm
+        runs-on: ubuntu-24.04
+        environment: npm
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+
+            - name: The tag is on main
+              run: |
+                  git fetch origin main
+                  git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::release tags are made on main only"; exit 1; }
+
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: '24'
+                  package-manager-cache: false # no cache in a release build
+                  registry-url: 'https://registry.npmjs.org'
+
+            - run: npm ci
+
+            - name: Build
+              run: npm run build
+
+            - name: Test
+              run: npm test
+
+            - name: Pack
+              id: pack
+              run: |
+                  VERSION="${GITHUB_REF_NAME#v}"
+                  TARBALL="$(node apps/cli/scripts/pack-release.js --version "$VERSION" | tail -1)"
+                  echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+
+            - name: The package installs and runs
+              run: |
+                  PREFIX="$(mktemp -d)"
+                  npm install -g --prefix "$PREFIX" "${{ steps.pack.outputs.tarball }}"
+                  test "$("$PREFIX/bin/hopwire" --version)" = "${GITHUB_REF_NAME#v}"
+
+            - name: Publish
+              run: npm publish "${{ steps.pack.outputs.tarball }}" --access public --provenance
