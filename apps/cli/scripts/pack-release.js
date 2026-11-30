@@ -71,6 +71,8 @@ const manifest = {
         'Record, share and replay the HTTP traffic of your local services: private P2P sharing with teammates, and public HTTPS URLs.',
     license: 'Apache-2.0',
     homepage: 'https://hopwire.to',
+    // The public repository the package is built and published from; npm checks it against the provenance
+    repository: { type: 'git', url: 'git+https://github.com/hopwire-to/cli.git', directory: 'apps/cli' },
     keywords: ['tunnel', 'webhooks', 'http', 'inspector', 'replay', 'p2p', 'localhost'],
     type: 'module',
     bin: { hopwire: './dist/bin.js' },
