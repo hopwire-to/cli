@@ -133,6 +133,8 @@ export interface ServedService {
     subdomain: string | null
     /** The URL the edge serves the service under; null when it is not public or the edge did not report one */
     publicUrl: string | null
+    /** The custom hosts the first connect token named (phase 14); empty without any. Not updated on a renewal */
+    customDomains: string[]
     /** The plan and today's usage of the organisation as the edge reported them; null without a plan */
     usage: UsageSnapshot | null
 }
@@ -222,6 +224,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 url: `http://127.0.0.1:${port}`,
                 subdomain: service.public?.subdomain ?? null,
                 publicUrl: null,
+                customDomains: [],
                 usage: null,
             })
         }
@@ -302,6 +305,8 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 proceed()
                 token = issued.token
                 subdomain = issued.subdomain
+                // Named once, at the start: a renewal that changes the set does not reprint the line
+                served.customDomains = issued.domains
                 renewToken = async () => (await connectTokens.connectToken(issued.subdomain)).token
             }
             if (token === undefined || subdomain === null) {

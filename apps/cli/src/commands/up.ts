@@ -19,6 +19,8 @@ import {
     formatUsage,
     shareNotice,
     tunnelGuide,
+    mainPublicUrl,
+    publicUrlText,
 } from '../output.js'
 import type { BootstrapNode } from '../p2p.js'
 import { startServing, type ConnectTokenSource, type ServedService, type ServiceOptions } from '../serve.js'
@@ -160,7 +162,9 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
         }
         options.print(`Forwarding   ${service.url} -> ${service.target}`)
         if (service.subdomain !== null) {
-            const url = service.publicUrl ?? `subdomain ${service.subdomain} (the edge did not report its URL)`
+            const url =
+                publicUrlText(service.publicUrl, service.customDomains) ??
+                `subdomain ${service.subdomain} (the edge did not report its URL)`
             options.print(
                 `Public URL   ${url}${settings?.basicAuth == null ? '' : ' (asks for the user and password of auth.basic)'}`
             )
@@ -198,7 +202,7 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
             name: service.name,
             url: service.url,
             target: service.target,
-            publicUrl: service.publicUrl,
+            publicUrl: mainPublicUrl(service.publicUrl, service.customDomains),
             basicAuth: config.services[index]?.basicAuth != null,
             stableUrl: options.connectTokens !== undefined,
         })),

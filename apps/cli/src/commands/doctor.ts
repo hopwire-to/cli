@@ -7,6 +7,7 @@ import { loadConfig } from '../config.js'
 import { errorCode } from '../errors.js'
 import { describeProxy, proxyFor } from '../outbound-proxy.js'
 import { printable } from '../output.js'
+import type { CustomDomainStatus } from '../control-plane-client.js'
 import type { BootstrapNode } from '../p2p.js'
 
 export interface DoctorOptions {
@@ -52,10 +53,15 @@ export async function doctor(options: DoctorOptions): Promise<void> {
     print(`Network      ${options.network ? await network(options) : NOT_CHECKED}`)
     const edge = options.network ? await relayEdge(dataDir) : null
     print(`Relay        ${options.network ? await relay(edge) : RELAY_NOT_CHECKED}`)
+    // Only with --network: the list comes from the control plane, and without it nothing leaves the machine
+    const domains = options.network ? await customDomains(dataDir, options.signal) : null
+    for (const line of domains ?? []) {
+        print(line)
+    }
     print('')
     print(
         options.network
-            ? `${edge === null ? 'Nothing was sent to us. ' : ''}The network check joined the DHT for a moment; its nodes saw the IP address of this machine.${edge === null ? '' : ' It also asked the edge of your account whether its relay answers, without a token: the edge saw the IP address, nothing else.'}`
+            ? `${edge === null && domains === null ? 'Nothing was sent to us. ' : ''}The network check joined the DHT for a moment; its nodes saw the IP address of this machine.${edge === null ? '' : ' It also asked the edge of your account whether its relay answers, without a token: the edge saw the IP address, nothing else.'}${domains === null ? '' : ' It asked the control plane of your account for its custom domains, with your API token.'}`
             : 'Nothing was sent anywhere: this report was put together on this machine without a network connection.'
     )
     print(
@@ -178,6 +184,41 @@ async function relay(edge: URL | null): Promise<string> {
     return found.reachable
         ? `the relay of ${edge.origin} can be reached from here: --team --relay works on this network when direct P2P does not`
         : `the relay of ${edge.origin} cannot be reached from here (${found.problem})`
+}
+
+/** What the control plane says about the status of a custom domain, in plain words. */
+const DOMAIN_STATUS_WORDS: Record<CustomDomainStatus, string> = {
+    active: 'active',
+    pending_dns: 'waiting for DNS',
+    pending_certificate: 'waiting for certificate',
+    failed: 'failed',
+    offline_plan: 'off (beyond plan)',
+}
+
+/**
+ * The custom domains of the account, one line each, from GET /api/v1/me; null when this machine is not logged in (nothing was asked), nothing when
+ * the account has none or the control plane cannot be asked right now (the report is not about that).
+ */
+async function customDomains(dataDir: string, signal: AbortSignal | undefined): Promise<string[] | null> {
+    try {
+        const stored = await readAccount(dataDir)
+        if (stored === null) {
+            return null
+        }
+        // Loaded only here: doctor without --network never contacts the control plane
+        const { createControlPlaneClient } = await import('../control-plane-client.js')
+        const { customDomains: domains } = await createControlPlaneClient({
+            url: stored.controlPlaneUrl,
+            apiToken: stored.apiToken,
+        }).me(signal)
+        return domains.map(
+            (domain, index) =>
+                `${index === 0 ? 'Domains' : ''}`.padEnd(13) +
+                printable(`${domain.host} (${DOMAIN_STATUS_WORDS[domain.status]}; ${domain.subdomain})`)
+        )
+    } catch {
+        return []
+    }
 }
 
 function message(error: unknown): string {

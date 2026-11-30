@@ -19,6 +19,8 @@ import {
     formatUsage,
     shareNotice,
     tunnelGuide,
+    mainPublicUrl,
+    publicUrlText,
 } from '../output.js'
 import type { BootstrapNode } from '../p2p.js'
 import { startServing, type PublicOptions } from '../serve.js'
@@ -125,6 +127,7 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
     const { inspectorUrl, agentSocket, logKey, peerKey, ended, close } = serving
     const url = serving.services[0]?.url ?? ''
     const publicUrl = serving.services[0]?.publicUrl ?? null
+    const customDomains = serving.services[0]?.customDomains ?? []
     const subdomain = serving.services[0]?.subdomain ?? ''
     const usage = serving.services[0]?.usage ?? null
 
@@ -141,7 +144,9 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
     }
     options.print(`Forwarding   ${url} -> ${target.origin}`)
     if (options.public !== undefined) {
-        options.print(`Public URL   ${publicUrl ?? `subdomain ${subdomain} (the edge did not report its URL)`}`)
+        options.print(
+            `Public URL   ${publicUrlText(publicUrl, customDomains) ?? `subdomain ${subdomain} (the edge did not report its URL)`}`
+        )
         if (usage !== null) {
             options.print(formatUsage(usage))
         }
@@ -171,7 +176,7 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
                 name: options.serviceName,
                 url,
                 target: target.origin,
-                publicUrl,
+                publicUrl: mainPublicUrl(publicUrl, customDomains),
                 stableUrl: options.public?.connectTokens !== undefined,
             },
         ],

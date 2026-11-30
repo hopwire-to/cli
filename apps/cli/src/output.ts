@@ -229,6 +229,23 @@ function duration(ms: number): string {
 /** Where the user guides live: the docs of the website, one page per topic. Only ever printed, never fetched. */
 export const DOCS_URL = 'https://hopwire.to/docs'
 
+/**
+ * The text after `Public URL   `: the custom hosts first (https), the URL of the edge in brackets after "also".
+ * Without custom hosts it is the URL of the edge as it is; null when there is no URL at all.
+ */
+export function publicUrlText(publicUrl: string | null, domains: readonly string[]): string | null {
+    if (domains.length === 0) {
+        return publicUrl
+    }
+    const hosts = domains.map((host) => `https://${host}`).join(', ')
+    return publicUrl === null ? hosts : `${hosts} (also ${publicUrl})`
+}
+
+/** The URL to give out: the first custom host when there is one, else the URL of the edge. */
+export function mainPublicUrl(publicUrl: string | null, domains: readonly string[]): string | null {
+    return domains[0] === undefined ? publicUrl : `https://${domains[0]}`
+}
+
 /** One service of a tunnel, as the next steps name it. */
 export interface GuideService {
     name: string

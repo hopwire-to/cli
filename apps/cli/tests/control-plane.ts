@@ -91,6 +91,10 @@ export class FakeControlPlane {
     edgeUrl: string | null = null
     /** The newest CLI release every connect token answer names (latestCliVersion); undefined leaves the field out */
     latestCliVersion: unknown = undefined
+    /** The `domains` of every connect token answer; undefined leaves the field out, like a control plane before phase 14 */
+    domains: unknown = undefined
+    /** The `customDomains` of GET /api/v1/me; undefined leaves the field out */
+    customDomains: unknown = undefined
     url = ''
     private readonly server: http.Server
 
@@ -187,6 +191,7 @@ export class FakeControlPlane {
                     organisation: { id: account.organisationId, name: account.organisationName },
                     plan: account.plan,
                     ...(this.edgeUrl === null ? {} : { edgeUrl: this.edgeUrl }),
+                    ...(this.customDomains === undefined ? {} : { customDomains: this.customDomains }),
                 }),
             }
         }
@@ -228,6 +233,7 @@ export class FakeControlPlane {
                     subdomain,
                     expiresAt: new Date(expires * 1000).toISOString(),
                     ...(this.latestCliVersion === undefined ? {} : { latestCliVersion: this.latestCliVersion }),
+                    ...(this.domains === undefined ? {} : { domains: this.domains }),
                 }),
             }
         }

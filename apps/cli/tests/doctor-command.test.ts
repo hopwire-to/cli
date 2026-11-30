@@ -5,7 +5,7 @@ import createTestnet, { type Testnet } from 'hyperdht/testnet'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { writeAccount } from '../src/account.js'
 import { UsageError, run } from '../src/cli.js'
-import { apiToken } from './control-plane.js'
+import { FakeControlPlane, apiToken } from './control-plane.js'
 
 /** `hopwire doctor`: a report about the installation that is printed and sent nowhere. */
 describe('hopwire doctor', { timeout: 60_000 }, () => {
@@ -89,6 +89,16 @@ describe('hopwire doctor', { timeout: 60_000 }, () => {
         expect(line('Config')).toMatch(/^Config {7}hopwire\.yaml cannot be used: hopwire\.yaml/)
     })
 
+    /** Runs `work` with the environment of a local DHT testnet */
+    const withDht = async (work: (env: NodeJS.ProcessEnv) => Promise<unknown>): Promise<void> => {
+        const net = await createTestnet(3)
+        try {
+            await work({ HOPWIRE_DHT_BOOTSTRAP: net.bootstrap.map((node) => `${node.host}:${node.port}`).join(',') })
+        } finally {
+            await net.destroy()
+        }
+    }
+
     describe('with --network', () => {
         let testnet: Testnet
 
@@ -107,6 +117,52 @@ describe('hopwire doctor', { timeout: 60_000 }, () => {
 
             expect(line('Network')).toMatch(/^Network {6}direct P2P (works|should work|will often fail)/)
             expect(lines.join('\n')).toContain('The network check joined the DHT for a moment')
+        })
+    })
+
+    describe('custom domains', () => {
+        let controlPlane: FakeControlPlane
+        const token = apiToken('ada')
+
+        beforeEach(async () => {
+            controlPlane = new FakeControlPlane()
+            controlPlane.account(token, 'ada@example.com', ['my-app'])
+            await writeAccount(home, { apiToken: token, controlPlaneUrl: new URL(await controlPlane.start()) }, null)
+        })
+
+        afterEach(async () => {
+            await controlPlane.stop()
+        })
+
+        it('lists them with their status in words, only with --network', async () => {
+            controlPlane.customDomains = [
+                { host: 'api.example.com', subdomain: 'my-app', status: 'active' },
+                { host: 'b.example.com', subdomain: 'my-app', status: 'pending_dns' },
+                { host: 'c.example.com', subdomain: 'my-app', status: 'pending_certificate' },
+                { host: 'd.example.com', subdomain: 'my-app', status: 'failed' },
+                { host: 'e.example.com', subdomain: 'my-app', status: 'offline_plan' },
+            ]
+
+            await run(['doctor'], io())
+            expect(lines.join('\n')).not.toContain('example.com')
+            expect(controlPlane.requests).toHaveLength(0)
+
+            await withDht(async (env) => run(['doctor', '--network'], io(env)))
+            const at = lines.findIndex((entry) => entry.startsWith('Domains'))
+            expect(lines.slice(at, at + 5)).toEqual([
+                'Domains      api.example.com (active; my-app)',
+                '             b.example.com (waiting for DNS; my-app)',
+                '             c.example.com (waiting for certificate; my-app)',
+                '             d.example.com (failed; my-app)',
+                '             e.example.com (off (beyond plan); my-app)',
+            ])
+            expect(lines.join('\n')).toContain('asked the control plane')
+            expect(lines.join('\n')).not.toContain(token)
+        })
+
+        it('prints no line without any', async () => {
+            await withDht(async (env) => run(['doctor', '--network'], io(env)))
+            expect(lines.some((entry) => entry.startsWith('Domains'))).toBe(false)
         })
     })
 

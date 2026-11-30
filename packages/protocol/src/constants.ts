@@ -70,6 +70,13 @@ export const CLOSE_CODE_IDLE = 4002
 export const EDGE_USAGE_PATH = '/_hopwire/usage'
 
 /**
+ * Path on the edge's own host (never on a tunnel or custom host) where the control plane asks the edge to issue,
+ * report or drop the certificate of a custom domain (spec phase 14): POST with a certificates token, see
+ * CERTIFICATES_TOKEN_AUDIENCE.
+ */
+export const EDGE_CERTIFICATES_PATH = '/_hopwire/certificates'
+
+/**
  * On the answer to the connect request of a tunnel with a plan: today's usage of its organisation, JSON
  * (UsageSnapshot). Not sent for the dev token, which has no plan.
  */
@@ -107,6 +114,12 @@ export const CONNECT_TOKEN_AUDIENCE = 'hopwire-edge-connect'
 
 /** Audience (`aud`) of a usage token, signed with the same key; the edge takes it only at EDGE_USAGE_PATH. */
 export const USAGE_TOKEN_AUDIENCE = 'hopwire-edge-usage'
+
+/** Audience (`aud`) of a certificates token, signed with the same key; the edge takes it only at EDGE_CERTIFICATES_PATH. */
+export const CERTIFICATES_TOKEN_AUDIENCE = 'hopwire-edge-certs'
+
+/** Most custom domains one connect token names in its `dom` claim (spec phase 14: 5 on Team). */
+export const CUSTOM_DOMAINS_PER_TOKEN = 5
 
 /** Seconds a connect token is valid. */
 export const CONNECT_TOKEN_TTL_SECONDS = 300

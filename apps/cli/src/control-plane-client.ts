@@ -42,6 +42,26 @@ const MAX_ANSWER_BYTES = 64 * 1024
 const RELEASE = /^\d{1,5}\.\d{1,5}\.\d{1,5}$/
 /** Longest connect token that is taken; the edge refuses longer ones unseen. */
 const MAX_TOKEN_LENGTH = 4096
+/** A custom domain as the control plane names it: lower case, at least three labels, no IP literal (phase 14) */
+const CUSTOM_HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){2,}$/
+const NUMERIC_TLD = /\.\d+$/
+/** The statuses of a custom domain the control plane reports */
+const DOMAIN_STATUSES: readonly CustomDomainStatus[] = [
+    'pending_dns',
+    'pending_certificate',
+    'active',
+    'failed',
+    'offline_plan',
+]
+
+export type CustomDomainStatus = 'pending_dns' | 'pending_certificate' | 'active' | 'failed' | 'offline_plan'
+
+/** A custom domain of the account, as GET /api/v1/me lists it. */
+export interface CustomDomain {
+    host: string
+    subdomain: string
+    status: CustomDomainStatus
+}
 
 export interface ConnectToken {
     /** Sent to the edge with the connect request; never printed */
@@ -53,6 +73,8 @@ export interface ConnectToken {
      * names none or something that is no version. The CLI sends its own version nowhere (update-notice.ts)
      */
     latestVersion: string | null
+    /** The custom hosts the token names (at most 5, valid hosts only); empty from a control plane before phase 14 */
+    domains: string[]
 }
 
 /** The machines of a team, as POST /api/v1/team-keys answers. */
@@ -83,6 +105,8 @@ export interface Account {
      * say, or names one that is not a ws:// or wss:// origin (ws:// only on this machine)
      */
     edgeUrl: URL | null
+    /** The custom domains of the organisation; empty from a control plane that does not say (phase 14) */
+    customDomains: CustomDomain[]
 }
 
 export interface ControlPlaneClient {
@@ -140,6 +164,7 @@ export function createControlPlaneClient(options: ControlPlaneOptions): ControlP
                         : null,
                 plan: isPlanName(json.plan) ? json.plan : null,
                 edgeUrl: edgeOf(json.edgeUrl),
+                customDomains: customDomainsOf(json.customDomains),
             }
         },
 
@@ -196,6 +221,7 @@ export function createControlPlaneClient(options: ControlPlaneOptions): ControlP
                     typeof json.latestCliVersion === 'string' && RELEASE.test(json.latestCliVersion)
                         ? json.latestCliVersion
                         : null,
+                domains: hostsOf(json.domains),
             }
         },
 
@@ -588,4 +614,38 @@ function edgeOf(value: unknown): URL | null {
     }
     const url = parseEdgeUrl(value.trim())
     return url instanceof URL ? url : null
+}
+
+/** The hosts of a connect token answer: the valid ones, at most 5; anything else is ignored. */
+function hostsOf(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+        return []
+    }
+    const hosts = (value as unknown[]).filter((host): host is string => typeof host === 'string' && isCustomHost(host))
+    return [...new Set(hosts)].slice(0, 5)
+}
+
+/** The custom domains of GET /api/v1/me: entries that are not a valid host with a known status are left out. */
+function customDomainsOf(value: unknown): CustomDomain[] {
+    if (!Array.isArray(value)) {
+        return []
+    }
+    const found: CustomDomain[] = []
+    for (const entry of value as unknown[]) {
+        if (
+            isRecord(entry) &&
+            typeof entry.host === 'string' &&
+            isCustomHost(entry.host) &&
+            typeof entry.subdomain === 'string' &&
+            isSubdomain(entry.subdomain) &&
+            DOMAIN_STATUSES.includes(entry.status as CustomDomainStatus)
+        ) {
+            found.push({ host: entry.host, subdomain: entry.subdomain, status: entry.status as CustomDomainStatus })
+        }
+    }
+    return found
+}
+
+function isCustomHost(host: string): boolean {
+    return host.length <= 253 && CUSTOM_HOST.test(host) && !NUMERIC_TLD.test(host)
 }

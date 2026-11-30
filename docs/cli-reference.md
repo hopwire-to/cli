@@ -158,7 +158,7 @@ With `--relay` a `Relay` line follows: `Relay        on: teammates without a dir
 Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)
 ```
 
-With `--public` a `Public URL` line follows `Forwarding`. A logged-in tunnel adds a `Usage` line after it (see [Plans, limits and usage](#plans-limits-and-usage)). With `--share` a `Peer key` line and a `Notice` line follow `Traffic log`:
+With `--public` a `Public URL` line follows `Forwarding`. When the subdomain has custom domains (Pro and Team plans), the line names them first and the hwr.sh URL after "also", for example `Public URL   https://api.example.com (also https://myapp.hwr.sh)`; it is printed once, at the start. A logged-in tunnel adds a `Usage` line after it (see [Plans, limits and usage](#plans-limits-and-usage)). With `--share` a `Peer key` line and a `Notice` line follow `Traffic log`:
 
 ```text
 Peer key     <public key of this machine>

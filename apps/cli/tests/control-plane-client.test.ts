@@ -45,6 +45,7 @@ describe('control-plane client', () => {
                 organisation: { id: account.organisationId, name: 'Ada Labs' },
                 plan: 'pro',
                 edgeUrl: null,
+                customDomains: [],
             })
 
             expect(controlPlane.requests).toHaveLength(1)
@@ -65,6 +66,7 @@ describe('control-plane client', () => {
                 organisation: null,
                 plan: null,
                 edgeUrl: null,
+                customDomains: [],
             })
         })
 
@@ -238,6 +240,47 @@ describe('control-plane client', () => {
         it('says that a control plane without the relay offers none', async () => {
             controlPlane.override = () => ({ status: 404, body: '{}' })
             expect((await failure(client().relayToken(KEY))).message).toContain('offers no relay (404)')
+        })
+    })
+
+    describe('custom domains (phase 14)', () => {
+        it('takes the valid hosts of a connect token answer and ignores the rest', async () => {
+            expect((await client().connectToken('my-app')).domains).toEqual([])
+
+            controlPlane.domains = [
+                'api.example.com',
+                'Upper.example.com',
+                'two.labels',
+                '10.0.0.1',
+                '*.example.com',
+                42,
+                'api.example.com',
+                'b.example.com',
+            ]
+            expect((await client().connectToken('my-app')).domains).toEqual(['api.example.com', 'b.example.com'])
+
+            controlPlane.domains = 'api.example.com'
+            expect((await client().connectToken('my-app')).domains).toEqual([])
+        })
+
+        it('reads the custom domains of the account, leaving out malformed entries', async () => {
+            expect((await client().me()).customDomains).toEqual([])
+
+            controlPlane.customDomains = [
+                { host: 'api.example.com', subdomain: 'my-app', status: 'pending_dns' },
+                { host: 'bad host', subdomain: 'my-app', status: 'active' },
+                { host: 'b.example.com', subdomain: 'my-app', status: 'unknown' },
+                { host: 'c.example.com', status: 'active' },
+                'nonsense',
+                { host: 'd.example.com', subdomain: 'my-app', status: 'offline_plan' },
+            ]
+            expect((await client().me()).customDomains).toEqual([
+                { host: 'api.example.com', subdomain: 'my-app', status: 'pending_dns' },
+                { host: 'd.example.com', subdomain: 'my-app', status: 'offline_plan' },
+            ])
+
+            controlPlane.customDomains = {}
+            expect((await client().me()).customDomains).toEqual([])
         })
     })
 

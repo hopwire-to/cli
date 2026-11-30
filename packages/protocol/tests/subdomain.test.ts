@@ -3,6 +3,8 @@ import {
     CHUNK_SIZE_BYTES,
     CLOSE_CODE_REPLACED,
     CLOSE_CODE_TOKEN_EXPIRED,
+    CERTIFICATES_TOKEN_AUDIENCE,
+    EDGE_CERTIFICATES_PATH,
     EDGE_CONNECT_PATH,
     EDGE_RESPONSE_TIMEOUT_MS,
     FLOW_ACK_BYTES,
@@ -70,6 +72,8 @@ describe('edge constants', () => {
         expect(KEEPALIVE_INTERVAL_MS).toBe(25000)
         expect(RECONNECT_BACKOFF_MS).toEqual({ initial: 500, max: 30000 })
         expect(EDGE_CONNECT_PATH).toBe('/_hopwire/connect')
+        expect(EDGE_CERTIFICATES_PATH).toBe('/_hopwire/certificates')
+        expect(CERTIFICATES_TOKEN_AUDIENCE).toBe('hopwire-edge-certs')
         expect(CLOSE_CODE_REPLACED).toBe(4000)
         expect(CLOSE_CODE_TOKEN_EXPIRED).toBe(4001)
     })

@@ -244,6 +244,32 @@ Requests that were in flight on the first tunnel get `502`.
 - A name your organisation held is never given to another organisation, whether you release it or the plan ends. The same holds for the fixed URL. If you delete the organisation, its names are released and stay retired for good.
 - Names above what the plan allows (after a downgrade) stay yours but go offline: the oldest names the plan has room for are served, and a tunnel on one of the others is refused with the `name_not_in_plan` sentence above. Release a name that is online, and the oldest offline one comes back.
 
+## Custom domains
+
+On Pro (1 domain) and Team (5) you can serve one of your reserved names under a domain of your own, such as `api.example.com`. The CLI does not change: you start the tunnel on the name as before, and the domain answers too.
+
+1. Under **Subdomains** in your account, pick the name and add the domain.
+2. At your DNS provider, create a CNAME record from the domain to the name, for example `api.example.com CNAME myapp.hwr.sh`. The page shows the exact record.
+3. We check DNS when you add the domain, then every 10 minutes for 72 hours. Once the CNAME is there, the edge gets a certificate from Let's Encrypt and the domain turns **Active**. Press **Check** to check at once.
+
+```sh
+hopwire http 3000 --public --subdomain myapp
+```
+
+```text
+Public URL   https://api.example.com (also https://myapp.hwr.sh)
+```
+
+- **Subdomains only.** `api.example.com` works, `example.com` does not, and neither do wildcards. Domains under `hwr.sh` or `hopwire.to` are refused.
+- **A CNAME is the proof.** It must reach your name, directly or through CNAMEs of your own. A flattened A or AAAA record does not count, because the addresses are the same for every name. If your DNS provider proxies the record (Cloudflare's orange cloud, for example), switch the proxy off for this record: the edge has to answer the certificate check itself.
+- **Your service sees the custom domain** in the `Host` header and in `X-Forwarded-Host`. Basic Auth, the limits of the plan, the WebSocket limit and the notice page work as on the name.
+- **Checks keep running.** An active domain is checked once a day. After three days in a row without the CNAME it fails and the edge stops serving it. If another organisation's name is found in the CNAME, the domain moves to that organisation and fails here with "now points at another organisation's subdomain": DNS decides who serves a domain.
+- **Changes reach running tunnels within a few minutes**, when the CLI renews its token. Removing a domain, or releasing the name, stops it being served from then on.
+- **After a downgrade**, the oldest active domains the plan has room for stay online; the others are shown as offline until the plan has room again.
+- **The domain is public.** Let's Encrypt publishes every certificate in Certificate Transparency logs.
+
+`hopwire doctor --network` lists the domains of your account with their status.
+
 ## Basic Auth
 
 A public URL is open to everyone who knows it. Basic Auth lets the edge ask for a user and a password before a request reaches your machine.
