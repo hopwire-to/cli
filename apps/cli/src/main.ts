@@ -17,6 +17,8 @@ export interface MainProcess {
     input?: () => NodeJS.ReadableStream
     /** Asks on the terminal without showing the answer; undefined when there is no terminal to ask on */
     promptSecret?: CliIo['promptSecret']
+    /** Asks on the terminal and shows the answer (hopwire init); undefined when there is no terminal to ask on */
+    promptLine?: CliIo['promptLine']
     /** Opens a page in the user's browser (hopwire login); undefined opens nothing */
     openBrowser?: CliIo['openBrowser']
     /** Loads the commands; the real ones by default */
@@ -44,6 +46,7 @@ export async function main(proc: MainProcess): Promise<void> {
                     env: proc.env,
                     signal,
                     promptSecret: proc.promptSecret,
+                    promptLine: proc.promptLine,
                     openBrowser: proc.openBrowser,
                     input: proc.input,
                 })

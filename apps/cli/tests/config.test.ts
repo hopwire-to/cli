@@ -494,7 +494,7 @@ services:
             const unnamed = await loadConfig(missing, false).catch((error: unknown) => error)
             expect(unnamed).toBeInstanceOf(HopwireError)
             expect((unnamed as HopwireError).message).toBe(
-                'There is no hopwire.yaml in this directory; create one (hopwire.example.yaml shows every field) or name a file with --config <path>.'
+                'There is no hopwire.yaml in this directory; create one with hopwire init, or name a file with --config <path>.'
             )
 
             const named = await loadConfig(missing, true).catch((error: unknown) => error)

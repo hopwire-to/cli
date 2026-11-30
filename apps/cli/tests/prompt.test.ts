@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import { HopwireError } from '../src/errors.js'
-import { promptHidden, type PromptInput } from '../src/prompt.js'
+import { promptHidden, promptLine, type PromptInput } from '../src/prompt.js'
 
 /** A terminal as the prompt sees it: what is typed arrives as `data`, raw mode is remembered. */
 class FakeTerminal extends EventEmitter implements PromptInput {
@@ -149,5 +149,70 @@ describe('hidden prompt', () => {
         await expect(promptHidden('API token: ', input, output)).rejects.toBeInstanceOf(HopwireError)
         expect(written).toEqual([])
         expect(input.modes).toEqual([])
+    })
+})
+
+describe('line prompt', () => {
+    it('shows the answer as it is typed and gives the terminal back after Enter', async () => {
+        const { input, written, output } = terminal()
+
+        const answer = promptLine('Name of the service [web] ', input, output)
+        expect(input.raw).toBe(true)
+        input.type('ap')
+        input.type('i\r')
+
+        expect(await answer).toBe('api')
+        expect(written).toEqual(['Name of the service [web] ', 'a', 'p', 'i', '\n'])
+        expect(input.modes).toEqual([true, false])
+        expect(input.paused).toBe(true)
+        expect(input.listenerCount('data')).toBe(0)
+    })
+
+    it('takes back a character with backspace, also on the screen, and ignores arrow keys', async () => {
+        const { input, written, output } = terminal()
+
+        const answer = promptLine('Port ', input, output)
+        input.type('\u007f')
+        input.type('305\b')
+        input.type('\u001b[D')
+        input.type('00\n')
+
+        expect(await answer).toBe('3000')
+        expect(written.join('')).toBe('Port 305\b \b00\n')
+    })
+
+    it.each([
+        ['Ctrl-C', '\u0003'],
+        ['Ctrl-D', '\u0004'],
+    ])('is cancelled by %s and gives the terminal back', async (_label, key) => {
+        const { input, output } = terminal()
+
+        const answer = promptLine('Port ', input, output)
+        input.type(`30${key}`)
+
+        await expect(answer).rejects.toThrow('Cancelled; nothing was written.')
+        expect(input.raw).toBe(false)
+        expect(input.paused).toBe(true)
+    })
+
+    it('is stopped from outside with the reason given', async () => {
+        const { input, output } = terminal()
+        const controller = new AbortController()
+        const reason = new Error('the process was told to stop')
+
+        const answer = promptLine('Port ', input, output, controller.signal)
+        controller.abort(reason)
+
+        await expect(answer).rejects.toBe(reason)
+        expect(input.raw).toBe(false)
+        expect(input.listenerCount('data')).toBe(0)
+    })
+
+    it('does not ask when the input is not a terminal', async () => {
+        const { input, written, output } = terminal()
+        input.isTTY = false
+
+        await expect(promptLine('Port ', input, output)).rejects.toBeInstanceOf(HopwireError)
+        expect(written).toEqual([])
     })
 })

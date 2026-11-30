@@ -15,6 +15,8 @@ hopwire http 3000            # record and inspect the traffic of the service on 
 hopwire http 3000 --share    # let teammates watch and replay it, peer to peer
 hopwire login                # once, for public URLs
 hopwire http 3000 --public   # a public HTTPS URL for the service
+hopwire init                 # write a hopwire.yaml for every service of the project
+hopwire up                   # start them all
 ```
 
 Documentation: https://hopwire.to/docs. Terms: https://hopwire.to/terms. Security reports:

@@ -11,6 +11,8 @@ The file is strict. Unknown keys, a wrong type or a value outside the rules stop
 
 ## Quick start
 
+`hopwire init` writes the file for you: it asks for the name and port of each service, whether it should be public and whether to share it with teammates, and writes a commented `hopwire.yaml` that `hopwire up` starts as it is. It never overwrites a file, never writes a password and contacts nothing. With `--service web=3000 --yes` it asks nothing. See [hopwire init](./cli-reference.md#hopwire-init).
+
 The smallest file that works:
 
 ```yaml
@@ -46,7 +48,7 @@ Error sentences name the file the way you would: relative to the working directo
 
 | Situation | Message |
 |---|---|
-| No `hopwire.yaml` in the working directory | `There is no hopwire.yaml in this directory; create one (hopwire.example.yaml shows every field) or name a file with --config <path>.` |
+| No `hopwire.yaml` in the working directory | `There is no hopwire.yaml in this directory; create one with hopwire init, or name a file with --config <path>.` |
 | The file given to `--config` does not exist | `The config file <path> does not exist; check the path given to --config.` |
 | The file cannot be read (a directory, missing permission) | `The config file <path> cannot be read (<code>); check that it is a readable file.` `<code>` is the error code of the system, for example `EISDIR` or `EACCES`. |
 | `--config` with an empty value | `--config needs the path of a config file` |

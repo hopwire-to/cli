@@ -122,7 +122,7 @@ Every failure of the CLI is one sentence that says what happened and what to do;
 | `Port 4041 for the entry point is already in use` | Start with `--listen <port>`, or `--listen 0` for a free port |
 | `Port 4040 for the inspector is already in use` | Start with `--inspect <port>`, or `--no-inspect` |
 | `The data directory ~/.hopwire is in use` | One tunnel per data directory: stop the other one, add `--force`, or give the second tunnel its own `--data-dir` and ports |
-| `There is no hopwire.yaml in this directory` | Create one, or name it with `--config <path>` |
+| `There is no hopwire.yaml in this directory` | Write one with `hopwire init --service web=3000 --yes`, or name a file with `--config <path>` |
 | `Hopwire: the local service did not answer` | The service behind the tunnel is not running on that port |
 
 Every other message is listed with its cause and fix in [Troubleshooting](./troubleshooting.md).

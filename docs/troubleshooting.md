@@ -240,7 +240,7 @@ Nothing is started from a file that is not exactly what the format allows. The s
 
 | Message | Cause | Fix |
 |---|---|---|
-| `There is no hopwire.yaml in this directory; create one (hopwire.example.yaml shows every field) or name a file with --config <path>.` | `hopwire up` found no file in the working directory. | Create it, change directory, or use `--config`. |
+| `There is no hopwire.yaml in this directory; create one with hopwire init, or name a file with --config <path>.` | `hopwire up` found no file in the working directory. | Run `hopwire init`, change directory, or use `--config`. |
 | `The config file <file> does not exist; check the path given to --config.` | Wrong path. | Correct it. |
 | `The config file <file> cannot be read (<code>); check that it is a readable file.` | A directory, or no read permission. | Fix the path or the permissions. |
 | `<file> is not valid YAML: <what> at line <n>, column <n>; correct the file and start again.` | A syntax error, also a key given twice. Lines of the file are never repeated in the message, because they may hold a password. | Fix the line the message points to. Indent with spaces. |

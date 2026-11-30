@@ -99,7 +99,7 @@ export async function loadConfig(file: string, named: boolean, shown: string = f
             throw new HopwireError(
                 named
                     ? `The config file ${shown} does not exist; check the path given to --config.`
-                    : `There is no ${HOPWIRE_YAML_FILE} in this directory; create one (hopwire.example.yaml shows every field) or name a file with --config <path>.`
+                    : `There is no ${HOPWIRE_YAML_FILE} in this directory; create one with hopwire init, or name a file with --config <path>.`
             )
         }
         throw new HopwireError(`The config file ${shown} cannot be read (${code}); check that it is a readable file.`)

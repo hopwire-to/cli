@@ -15,6 +15,7 @@ import {
 import { bindEdge, boundEdge, readAccount } from './account.js'
 import { startConnect, type RunningConnect } from './commands/connect.js'
 import { doctor } from './commands/doctor.js'
+import { init, type InitFlags } from './commands/init.js'
 import { startHttpTunnel, type PublicOptions, type RunningTunnel } from './commands/http.js'
 import { login, logout } from './commands/login.js'
 import { startMcp, type RunningMcp } from './commands/mcp.js'
@@ -54,6 +55,8 @@ Start here:
 Commands:
   hopwire http <port>         Forward a local entry point to http://127.0.0.1:<port>, log every exchange
                               and show the traffic in the inspector
+  hopwire init                Write a commented hopwire.yaml for hopwire up by answering a few questions
+                              (or from --service name=port ... --yes, without questions)
   hopwire up                  Start every service of hopwire.yaml: one traffic log and one inspector for all,
                               public URLs and P2P sharing as the file says
   hopwire id                  Print the public key of this machine (creates the identity on first use)
@@ -105,6 +108,21 @@ Options for http:
                          model provider; exchanges captured without it stay closed to agents
   --no-ws-capture        Log the handshake of a WebSocket but not its messages (by default both directions
                          are recorded, up to 64 KiB per message and 2 MB or 10,000 messages per WebSocket)
+
+Options for init:
+  --config <path>        The file to write (default ${HOPWIRE_YAML_FILE} in the working directory). An existing file
+                         is never replaced. Nothing is contacted; a public service takes the edge and the
+                         control plane of the account on this machine (hopwire login)
+  --yes                  Ask nothing and write exactly what the flags below say; what is not given stays off
+  --service <name>=<port|url>
+                         With --yes: a service and its port (or an http URL on this machine); can be given
+                         several times
+  --public <name>        With --yes: serve this service under a public URL (needs hopwire login); can be
+                         given several times
+  --subdomain <name>=<sub>
+                         With --yes: the subdomain of a public service, reserved by your organisation
+  --share, --team, --allow-agents
+                         With --yes: p2p.share, p2p.team and p2p.allowAgents, as for http
 
 Options for up:
   --config <path>        The config file (default ${HOPWIRE_YAML_FILE} in the working directory). A public service
@@ -188,6 +206,11 @@ export interface CliIo {
      * no terminal to ask on
      */
     promptSecret?: (question: string, signal?: AbortSignal) => Promise<string>
+    /**
+     * Asks a question on the terminal and resolves with the line typed (hopwire init), until the signal fires;
+     * undefined when there is no terminal to ask on
+     */
+    promptLine?: (question: string, signal?: AbortSignal) => Promise<string>
     /** Opens a page in the user's browser (hopwire login) and says whether it tried; undefined opens nothing */
     openBrowser?: (url: string) => boolean
     /** Standard input, for hopwire mcp; opened only when called */
@@ -230,6 +253,11 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
 
 /** Parses the arguments and starts the command. Resolves with what keeps running, or null when the command is done. */
 export async function run(argv: string[], io: CliIo): Promise<Running | null> {
+    // hopwire init takes --public and --subdomain with other values than http, so it has a parser of its own
+    if (commandOf(argv) === 'init') {
+        await runInit(argv, io)
+        return null
+    }
     const { values, positionals } = parse(argv)
     const [command, ...rest] = positionals
 
@@ -261,9 +289,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     if (values['data-dir'] === '') {
         throw new UsageError('--data-dir needs the path of a directory')
     }
-    // A variable that is set but empty counts as not set; as a path it would be the working directory
-    const home = io.env.HOPWIRE_HOME === '' ? undefined : io.env.HOPWIRE_HOME
-    const dataDir = values['data-dir'] ?? home ?? path.join(os.homedir(), '.hopwire')
+    const dataDir = resolveDataDir(values['data-dir'], io.env)
 
     if (command === 'id') {
         noMoreArguments(rest, 0, 'hopwire id')
@@ -394,10 +420,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             throw new UsageError('--config needs the path of a config file')
         }
         const cwd = io.cwd ?? process.cwd()
-        const file = path.resolve(cwd, values.config ?? HOPWIRE_YAML_FILE)
-        // Sentences about the file name it as the user would: relative to the working directory when it lies in it
-        const relative = path.relative(cwd, file)
-        const shown = relative.startsWith('..') || path.isAbsolute(relative) ? file : relative
+        const { file, shown } = configFile(cwd, values.config)
         const config = await loadConfig(file, values.config !== undefined, shown)
         const update = createUpdateNotice(readVersion())
         const running = await startUp({
@@ -477,6 +500,118 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     // After the lines of the start, so the mode stays the first line of every tunnel
     update.print(io.print)
     return running
+}
+
+/** The data directory: --data-dir, else HOPWIRE_HOME, else ~/.hopwire. */
+function resolveDataDir(option: string | undefined, env: NodeJS.ProcessEnv): string {
+    // A variable that is set but empty counts as not set; as a path it would be the working directory
+    const home = env.HOPWIRE_HOME === '' ? undefined : env.HOPWIRE_HOME
+    return option ?? home ?? path.join(os.homedir(), '.hopwire')
+}
+
+/** The hopwire.yaml of up and init, and how sentences name it: relative to the working directory when it lies in it. */
+function configFile(cwd: string, option: string | undefined): { file: string; shown: string } {
+    const file = path.resolve(cwd, option ?? HOPWIRE_YAML_FILE)
+    const relative = path.relative(cwd, file)
+    return { file, shown: relative.startsWith('..') || path.isAbsolute(relative) ? file : relative }
+}
+
+/** The command of a command line: the first argument that is neither an option nor the value of --data-dir. */
+function commandOf(argv: string[]): string | undefined {
+    for (let index = 0; index < argv.length; index++) {
+        const argument = argv[index] ?? ''
+        if (argument === '--') {
+            return argv[index + 1]
+        }
+        if (argument === '--data-dir') {
+            index++
+        } else if (!argument.startsWith('-')) {
+            return argument
+        }
+    }
+    return undefined
+}
+
+/** hopwire init: its own options, then the questions or the flags of --yes. */
+async function runInit(argv: string[], io: CliIo): Promise<void> {
+    let parsed
+    try {
+        parsed = parseArgs({
+            args: argv,
+            allowPositionals: true,
+            options: {
+                help: { type: 'boolean', short: 'h' },
+                version: { type: 'boolean' },
+                'data-dir': { type: 'string' },
+                config: { type: 'string' },
+                yes: { type: 'boolean' },
+                service: { type: 'string', multiple: true },
+                public: { type: 'string', multiple: true },
+                subdomain: { type: 'string', multiple: true },
+                share: { type: 'boolean' },
+                team: { type: 'boolean' },
+                'allow-agents': { type: 'boolean' },
+            },
+        })
+    } catch (error) {
+        const problem = argumentProblem(error)
+        throw new UsageError(problem.endsWith(' is not an option of hopwire') ? `${problem} init` : problem)
+    }
+    const { values, positionals } = parsed
+    if (values.help) {
+        io.print(USAGE)
+        return
+    }
+    if (values.version) {
+        io.print(readVersion())
+        return
+    }
+    noMoreArguments(positionals, 1, 'hopwire init [--config <path>]')
+    if (values['data-dir'] === '') {
+        throw new UsageError('--data-dir needs the path of a directory')
+    }
+    if (values.config === '') {
+        throw new UsageError('--config needs the path of the file to write')
+    }
+
+    const answered =
+        values.service !== undefined ||
+        values.public !== undefined ||
+        values.subdomain !== undefined ||
+        values.share === true ||
+        values.team === true ||
+        values['allow-agents'] === true
+    if (answered && values.yes !== true) {
+        throw new UsageError(
+            '--service, --public, --subdomain, --share, --team and --allow-agents of hopwire init only work together with --yes'
+        )
+    }
+    const flags: InitFlags | null =
+        values.yes === true
+            ? {
+                  services: values.service ?? [],
+                  public: values.public ?? [],
+                  subdomains: values.subdomain ?? [],
+                  share: values.share ?? false,
+                  team: values.team ?? false,
+                  allowAgents: values['allow-agents'] ?? false,
+              }
+            : null
+
+    const cwd = io.cwd ?? process.cwd()
+    const { file, shown } = configFile(cwd, values.config)
+    const promptLine = io.promptLine
+    await init({
+        file,
+        shown,
+        named: values.config !== undefined,
+        cwd,
+        dataDir: resolveDataDir(values['data-dir'], io.env),
+        flags,
+        ask: promptLine === undefined ? undefined : (question) => promptLine(question, io.signal),
+        say: (line) => (io.notice ?? io.print)(line),
+        print: io.print,
+    })
 }
 
 /** --agent or --no-agent; undefined leaves the choice to hopwire.yaml or the default (on, decision 139). */

@@ -122,5 +122,5 @@ A wrong command line exits with code 2 and points to `hopwire --help`; every oth
 
 - **Share with a teammate (private mode).** No account, no servers of ours, end-to-end encrypted between you and the teammates you choose. `hopwire http 3000 --share` adds a `Peer key` line; a teammate reaches your service with `hopwire connect <peer-key> --port <port>` and follows your traffic with `hopwire watch <log-key>`. Read the notice the command prints first: the shared log is the whole log of the data directory, and `--allow <pubkey>` limits who may connect or watch.
 - **Get a public URL (public mode).** `hopwire http 3000 --public` serves the service under a public HTTPS URL through the edge. It needs an account: run `hopwire login` first, which also names the edge.
-- **Run several services at once.** Describe them in `hopwire.yaml` and start them all with `hopwire up`: one traffic log and one inspector for all of them.
+- **Run several services at once.** Run `hopwire init` in the project directory: it asks for each service and its port and writes a commented `hopwire.yaml`. Then `hopwire up` starts them all: one traffic log and one inspector for all of them.
 - **See every option.** `hopwire --help`.

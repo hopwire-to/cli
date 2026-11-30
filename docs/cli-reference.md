@@ -14,6 +14,7 @@ hopwire <command> [options]
 | Command | What it does |
 | --- | --- |
 | [`hopwire http <port>`](#hopwire-http) | Forward a local entry point to `http://127.0.0.1:<port>`, log every exchange and show the traffic in the inspector |
+| [`hopwire init`](#hopwire-init) | Write a commented `hopwire.yaml` for `hopwire up` by answering a few questions, or from flags with `--yes` |
 | [`hopwire up`](#hopwire-up) | Start every service of `hopwire.yaml`: one traffic log and one inspector for all |
 | [`hopwire id`](#hopwire-id) | Print the public key of this machine |
 | [`hopwire rotate`](./private-mode.md#new-keys-hopwire-rotate) | New peer key and new log key for this machine, for when a key went to the wrong person; the traffic history is kept |
@@ -235,6 +236,71 @@ HOPWIRE_EDGE_URL=ws://127.0.0.1:8787 HOPWIRE_DEV_TOKEN=<dev token of the edge> h
 
 ---
 
+## hopwire init
+
+```text
+hopwire init [--config <path>]
+hopwire init --service <name>=<port|url> [--service ...] [--public <name>] [--subdomain <name>=<sub>]
+             [--share] [--team] [--allow-agents] --yes [--config <path>]
+```
+
+Writes a commented `hopwire.yaml` that `hopwire up` starts as it is. The text is checked with the same rules as `hopwire up` before it is written, so `init` cannot write a file that `up` refuses. Every field that was not asked is in the file as a comment with its default and one line about it.
+
+- **Never overwrites.** An existing file is refused and stays as it is: `hopwire.yaml already exists; edit it, or remove it and run hopwire init again.`
+- **Never writes a password.** `auth.basic` is only a commented placeholder under each public service.
+- **Contacts nothing.** A public service gets `edge.url` and `controlPlane.url` of the account on this machine (`hopwire login`). The API token never goes into the file.
+- **Leaves `.gitignore` alone.** One line says when git does not ignore the file.
+
+### Questions
+
+Asked on the terminal (stderr). The default is in brackets; Enter takes it. Ctrl-C or Ctrl-D writes nothing.
+
+| Question | Default | Notes |
+| --- | --- | --- |
+| `Name of the service` | `web` | Names have to differ |
+| `Port or URL of the service on this machine` | `PORT` of `.env`, else an explicit port in the `dev` or `start` script of `package.json` | A port (`3000` becomes `http://127.0.0.1:3000`) or an `http` URL on this machine without a path. No port is probed |
+| `Serve it under a public URL?` | no | Only asked when this machine is logged in; otherwise one line names `hopwire login` |
+| `Subdomain (empty: the fixed URL of your organisation)` | empty | Whether your organisation reserved it is checked by `hopwire up` |
+| `Another service?` | no | Yes asks the questions above again |
+| `Share with teammates over P2P (hopwire watch, hopwire connect)?` | no | `p2p.share` |
+| `Only machines of your organisation's members (Team plan)?` | no | `p2p.team`; only asked when logged in |
+| `Let teammates' coding agents read what is captured?` | no | `p2p.allowAgents`; what an agent reads goes to its model provider |
+
+`p2p.relay` is not asked; the file has it as a comment under `p2p.team`.
+
+### Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--config <path>` | `hopwire.yaml` in the working directory | The file to write. Its directory has to exist |
+| `--yes` | off | Ask nothing and write exactly what the flags below say. What is not given stays off; `.env` and `package.json` are not read |
+| `--service <name>=<port\|url>` | | With `--yes`: a service and its port or local URL. Can be given several times; at least one is needed |
+| `--public <name>` | | With `--yes`: serve this service under a public URL. Needs `hopwire login` |
+| `--subdomain <name>=<sub>` | | With `--yes`: the subdomain of a public service |
+| `--share`, `--team`, `--allow-agents` | off | With `--yes`: `p2p.share`, `p2p.team` (needs `--share` and `hopwire login`) and `p2p.allowAgents` (needs `--share`) |
+
+A flag that does not fit (`--public` without a login, `--team` without `--share`, a name in `--public` that no `--service` gives) is refused with one sentence before anything is written. Without a terminal and without `--yes`, `init` refuses with `There is no terminal to ask on; pass the services with --service name=port and --yes, ...` and exit code 2.
+
+### Output
+
+```text
+Wrote        hopwire.yaml (2 services: web, api)
+Git          hopwire.yaml is not ignored by git; add it to .gitignore before you put a password in auth.basic.
+Next         hopwire up
+```
+
+The `Git` line only appears in a git work tree that does not ignore the file.
+
+### Examples
+
+```bash
+hopwire init
+hopwire init --service web=3000 --service api=8080 --yes
+hopwire init --service api=8080 --public api --subdomain api=demo-api --yes
+```
+
+---
+
 ## hopwire up
 
 ```text
@@ -243,7 +309,7 @@ hopwire up [--config <path>]
 
 Starts every service of `hopwire.yaml` at once. All of them write to the one traffic log of the data directory and show up in one inspector. Each service has its own loopback entry point. A public service has its own subdomain and its own connection to the edge. With `p2p.share: true` teammates reach each service by its name.
 
-`hopwire up` takes no argument. Ports, sharing and public URLs come from the file, not from options.
+`hopwire up` takes no argument. Ports, sharing and public URLs come from the file, not from options. `hopwire init` writes a first file. Without a file, `hopwire up` says: `There is no hopwire.yaml in this directory; create one with hopwire init, or name a file with --config <path>.`
 
 ### Options
 
@@ -791,7 +857,7 @@ Common failures with exit code 1:
 Port 4041 for the entry point is already in use; choose another one with --listen <port>.
 Port 4040 for the inspector is already in use; choose another one with --inspect <port> or run with --no-inspect.
 Port 80 for the entry point needs privileges this user does not have; choose a port above 1023 with --listen <port>.
-There is no hopwire.yaml in this directory; create one (hopwire.example.yaml shows every field) or name a file with --config <path>.
+There is no hopwire.yaml in this directory; create one with hopwire init, or name a file with --config <path>.
 ```
 
 Common failures with exit code 2:
