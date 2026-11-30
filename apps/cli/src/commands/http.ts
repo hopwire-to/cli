@@ -4,6 +4,7 @@ import {
     MODE_LOCAL,
     MODE_P2P,
     MODE_P2P_TEAM,
+    relayLine,
     MODE_PUBLIC,
     MODE_PUBLIC_P2P,
     MODE_PUBLIC_P2P_TEAM,
@@ -13,6 +14,7 @@ import {
     formatExchange,
     formatLimitReached,
     formatMeteredUsage,
+    formatRelayEvent,
     formatTeamEvent,
     formatUsage,
     shareNotice,
@@ -20,6 +22,7 @@ import {
 } from '../output.js'
 import type { BootstrapNode } from '../p2p.js'
 import { startServing, type PublicOptions } from '../serve.js'
+import type { RelayOption } from '../relay.js'
 import type { TeamKeySource } from '../team-keys.js'
 
 export { INSPECTOR_FILES, type PublicOptions } from '../serve.js'
@@ -44,6 +47,8 @@ export interface HttpCommandOptions {
     allow?: readonly string[]
     /** --team: only machines of the members of the user's organisation may connect and watch; needs --share */
     team?: TeamKeySource
+    /** --relay (needs --team): teammates without a direct connection come in through the relay of the edge */
+    relay?: RelayOption
     /** Bootstrap nodes of the DHT to join with --share; undefined is the public DHT */
     bootstrap?: BootstrapNode[]
     /** --public: serve the service under a public URL through the edge */
@@ -104,6 +109,8 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
         allow,
         team: options.team,
         onTeamEvent: (event, organisation) => options.print(formatTeamEvent(event, organisation)),
+        relay: options.relay,
+        onRelayEvent: (event) => options.print(formatRelayEvent(event)),
         bootstrap: options.bootstrap,
         inspectorFiles: options.inspectorFiles,
         agent: options.agent,
@@ -143,6 +150,9 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
     if (peerKey !== null) {
         options.print(`Peer key     ${peerKey}`)
         options.print(shareNotice(access))
+        if (serving.relay !== null) {
+            options.print(relayLine(serving.relay.edgeUrl, serving.relay.problem))
+        }
         if (options.allowAgents === true) {
             options.print(AGENTS_ALLOWED_LINE)
         }
@@ -173,6 +183,7 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
                       logKey,
                       allowed: access,
                       restrictWith: '--allow <their key>',
+                      relay: serving.relay !== null,
                   },
         inspector: inspectorUrl !== null,
         widenWith: { share: '--share', public: '--public' },

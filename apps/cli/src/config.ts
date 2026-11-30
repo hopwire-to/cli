@@ -45,6 +45,8 @@ export interface HopwireConfig {
     team: boolean
     /** p2p.allowAgents: mark every exchange for teammates' coding agents (decision 140); needs p2p.share */
     allowAgents: boolean
+    /** p2p.relay: teammates without a direct connection come in through the relay of the edge (phase 12); needs p2p.team */
+    relay: boolean
     /** agent in the file: the agent socket for hopwire mcp; null when the file leaves it to the default (on) */
     agent: boolean | null
     /** capture.websocket: record the messages of WebSockets (phase 11, decision 135); default true */
@@ -234,11 +236,19 @@ function validate(value: unknown, ordered: unknown): HopwireConfig {
     let allow: string[] | null = null
     let team = false
     let allowAgents = false
+    let relay = false
     if (root.p2p !== undefined) {
-        const p2p = mapping(root.p2p, ['p2p'], ['share', 'allow', 'team', 'allowAgents'], 'p2p')
+        const p2p = mapping(root.p2p, ['p2p'], ['share', 'allow', 'team', 'allowAgents', 'relay'], 'p2p')
         share = boolean(p2p.share, ['p2p', 'share'])
         team = boolean(p2p.team, ['p2p', 'team'])
         allowAgents = boolean(p2p.allowAgents, ['p2p', 'allowAgents'])
+        relay = boolean(p2p.relay, ['p2p', 'relay'])
+        if (relay && !team) {
+            throw new Problem(
+                ['p2p', 'relay'],
+                'needs p2p.team: true; the relay of the edge (Team plan) only pairs machines of one organisation.'
+            )
+        }
         if (allowAgents && !share) {
             throw new Problem(
                 ['p2p', 'allowAgents'],
@@ -329,6 +339,7 @@ function validate(value: unknown, ordered: unknown): HopwireConfig {
         allow,
         team,
         allowAgents,
+        relay,
         agent,
         captureWebSocket,
         services,

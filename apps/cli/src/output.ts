@@ -17,6 +17,42 @@ export const MODE_P2P = `Mode         private (direct P2P: ${PRIVATE_CLAIM})`
 export const MODE_P2P_TEAM =
     'Mode         private (direct P2P with your team only: end-to-end encrypted, your traffic passes no server; the control plane of your account names the keys of the team)'
 
+/**
+ * The mode line once a connection goes through the relay (--relay, Team plan, spec decision 136): neither "no account,
+ * no servers of ours" nor "your traffic passes no server" is said of it.
+ */
+export const MODE_P2P_RELAYED =
+    'Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)'
+
+/** The line of a sharer with --relay: what the relay is for and what the edge sees of it. */
+export function relayLine(edgeUrl: URL, problem: string | null): string {
+    return problem === null
+        ? `Relay        on: teammates without a direct connection reach this machine through the edge at ${edgeUrl.origin}; the edge sees addresses, your organisation, keys and byte counts, never content`
+        : `Relay        not connected yet (${problem}); trying again, direct P2P works meanwhile`
+}
+
+/** The line of watch or connect when the connection came through the relay. */
+export function relayedLine(edgeUrl: URL): string {
+    return `Relay        through the edge at ${edgeUrl.origin}: no direct connection came about; the edge sees addresses, your organisation, keys and byte counts, never content`
+}
+
+/** One line for a change of the relay of a sharer; null for one that is not said. */
+export function formatRelayEvent(
+    event:
+        { type: 'ready' } | { type: 'lost'; problem: string } | { type: 'relayed' } | { type: 'off'; problem: string }
+): string {
+    switch (event.type) {
+        case 'ready':
+            return 'Relay        connected to the edge'
+        case 'lost':
+            return `Relay        ${event.problem}; trying again, direct P2P keeps working`
+        case 'relayed':
+            return MODE_P2P_RELAYED
+        case 'off':
+            return `Relay        off: ${event.problem}`
+    }
+}
+
 /** First line of a tunnel with a public URL. Nothing of the private claim applies to it. */
 export const MODE_PUBLIC =
     'Mode         public (public URL through the edge; needs a token, requests pass through the edge)'
@@ -211,7 +247,7 @@ export interface GuideService {
 export interface TunnelGuide {
     services: readonly GuideService[]
     /** What a teammate needs when the tunnel is shared; null when it is not */
-    share: { peerKey: string; logKey: string; allowed: ShareAccess; restrictWith: string } | null
+    share: { peerKey: string; logKey: string; allowed: ShareAccess; restrictWith: string; relay?: boolean } | null
     /** An inspector runs; its address is on the Inspector line and is not repeated */
     inspector: boolean
     /** How this command turns sharing and a public URL on, for a tunnel that has neither */
@@ -262,7 +298,7 @@ export function tunnelGuide(guide: TunnelGuide): string[] {
         const [first] = services
         const service = several && first !== undefined ? ` --service ${first.name}` : ''
         const team = share.allowed !== null && typeof share.allowed !== 'number' ? share.allowed.team : null
-        const flag = team === null ? '' : ' --team'
+        const flag = team === null ? '' : share.relay === true ? ' --team --relay' : ' --team'
         lines.push(
             '  Send a teammate one or both keys, over a channel you trust:',
             '    The peer key, to call your service from their machine. They run',

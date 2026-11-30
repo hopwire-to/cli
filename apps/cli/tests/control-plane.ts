@@ -85,6 +85,8 @@ export class FakeControlPlane {
     issuedTokens = 0
     /** The peer key each API token registered with --team (POST /api/v1/team-keys) */
     readonly peerKeys = new Map<string, string>()
+    /** Relay tokens issued so far (POST /api/v1/relay-tokens, --relay) */
+    relayTokensIssued = 0
     /** The edge GET /api/v1/me names (as the Laravel API does); null leaves it out, like a control plane before it */
     edgeUrl: string | null = null
     /** The newest CLI release every connect token answer names (latestCliVersion); undefined leaves the field out */
@@ -253,6 +255,51 @@ export class FakeControlPlane {
                 }),
             }
         }
+        if (request.method === 'POST' && request.path === '/api/v1/relay-tokens') {
+            const body = JSON.parse(request.body === '' ? '{}' : request.body) as { peerKey?: unknown }
+            if (account.suspended) {
+                return error(403, 'organisation_suspended', 'Your organisation is suspended.')
+            }
+            if (account.plan !== 'team') {
+                return error(
+                    403,
+                    'team_plan_required',
+                    'Sharing with your team only (--team) needs the Team plan, and the organisation of this API token is on another one.'
+                )
+            }
+            if (typeof body.peerKey !== 'string' || !/^[0-9a-f]{64}$/i.test(body.peerKey)) {
+                return { status: 422, body: JSON.stringify({ message: 'The peer key is malformed.' }) }
+            }
+            const key = body.peerKey.toLowerCase()
+            if (this.peerKeys.get(token ?? '') !== key) {
+                return error(
+                    403,
+                    'team_key_not_registered',
+                    'This machine has not registered its key with your team yet.'
+                )
+            }
+            const expires = Math.floor(Date.now() / 1000) + this.ttlSeconds
+            this.relayTokensIssued++
+            return {
+                status: 200,
+                body: JSON.stringify({
+                    token: await this.sign(
+                        {
+                            iss: 'hopwire-control-plane',
+                            aud: 'hopwire-relay',
+                            sub: account.userId,
+                            org: account.organisationId,
+                            plan: account.plan,
+                            key,
+                            exp: expires,
+                        },
+                        'hopwire-relay+jwt'
+                    ),
+                    expiresAt: new Date(expires * 1000).toISOString(),
+                    expiresIn: this.ttlSeconds,
+                }),
+            }
+        }
         return { status: 404, body: JSON.stringify({ message: 'Not found' }) }
     }
 
@@ -268,9 +315,9 @@ export class FakeControlPlane {
     }
 
     /** A compact JWT like SodiumConnectTokenSigner makes them; without a key a token no edge accepts. */
-    private async sign(claims: Record<string, unknown>): Promise<string> {
+    private async sign(claims: Record<string, unknown>, typ = 'JWT'): Promise<string> {
         const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
-        const signingInput = `${encode({ alg: 'EdDSA', typ: 'JWT' })}.${encode(claims)}`
+        const signingInput = `${encode({ alg: 'EdDSA', typ })}.${encode(claims)}`
         if (this.signingKey === undefined) {
             return `${signingInput}.unsigned-${this.issuedTokens}`
         }

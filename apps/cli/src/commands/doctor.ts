@@ -50,10 +50,12 @@ export async function doctor(options: DoctorOptions): Promise<void> {
     print(`Config       ${await config(options.cwd)}`)
     print(`Proxy        ${proxy(options.env ?? process.env)}`)
     print(`Network      ${options.network ? await network(options) : NOT_CHECKED}`)
+    const edge = options.network ? await relayEdge(dataDir) : null
+    print(`Relay        ${options.network ? await relay(edge) : RELAY_NOT_CHECKED}`)
     print('')
     print(
         options.network
-            ? 'Nothing was sent to us. The network check joined the DHT for a moment; its nodes saw the IP address of this machine.'
+            ? `${edge === null ? 'Nothing was sent to us. ' : ''}The network check joined the DHT for a moment; its nodes saw the IP address of this machine.${edge === null ? '' : ' It also asked the edge of your account whether its relay answers, without a token: the edge saw the IP address, nothing else.'}`
             : 'Nothing was sent anywhere: this report was put together on this machine without a network connection.'
     )
     print(
@@ -79,6 +81,9 @@ function proxy(env: NodeJS.ProcessEnv): string {
         return error instanceof Error ? error.message : String(error)
     }
 }
+
+const RELAY_NOT_CHECKED =
+    'not checked. hopwire doctor --network also tests whether the relay of your edge (--team --relay, Team plan) can be reached from here, when this machine is logged in'
 
 const NOT_CHECKED =
     'not checked. hopwire doctor --network tests whether this network allows direct P2P connections; for that it joins the public DHT, whose nodes see your IP address'
@@ -142,7 +147,7 @@ async function network(options: DoctorOptions): Promise<string> {
     const { probeNetwork } = await import('../p2p.js')
     const found = await probeNetwork({ bootstrap: options.bootstrap, signal: options.signal })
     if (found === 'unreachable') {
-        return 'the DHT could not be reached within 15 seconds; private mode with teammates (--share, connect, watch) will not work from this network. A tunnel on this machine alone and public mode do not need the DHT'
+        return 'the DHT could not be reached within 15 seconds; direct P2P with teammates (--share, connect, watch) will not work from this network. On the Team plan --team --relay goes through the relay of the edge instead. A tunnel on this machine alone and public mode do not need the DHT'
     }
     if (found === 'open') {
         return 'direct P2P works: this machine can be reached from outside without hole punching'
@@ -150,7 +155,29 @@ async function network(options: DoctorOptions): Promise<string> {
     if (found === 'consistent') {
         return 'direct P2P should work: this network keeps one outside port per connection, which is what hole punching needs'
     }
-    return 'direct P2P will often fail from here: this network picks a new outside port for every destination (a symmetric NAT). It still works when the teammate is on a network that keeps its port; two networks of this kind cannot connect. There is no relay; public mode works from here'
+    return 'direct P2P will often fail from here: this network picks a new outside port for every destination (a symmetric NAT). It still works when the teammate is on a network that keeps its port; two networks of this kind cannot connect directly. On the Team plan --team --relay goes through the relay of the edge then; public mode works from here'
+}
+
+/** The edge whose relay is checked: the one the logged-in account is bound to; null when there is none. */
+async function relayEdge(dataDir: string): Promise<URL | null> {
+    try {
+        return (await readAccount(dataDir)) === null ? null : await boundEdge(dataDir)
+    } catch {
+        return null
+    }
+}
+
+/** Whether the relay of the edge answers from this network. */
+async function relay(edge: URL | null): Promise<string> {
+    if (edge === null) {
+        return 'not checked: this machine is not logged in, or its account has no edge yet (the relay is for --team --relay on the Team plan)'
+    }
+    // Loaded only here: the one module that opens a relay socket
+    const { probeRelay } = await import('../relay.js')
+    const found = await probeRelay(edge)
+    return found.reachable
+        ? `the relay of ${edge.origin} can be reached from here: --team --relay works on this network when direct P2P does not`
+        : `the relay of ${edge.origin} cannot be reached from here (${found.problem})`
 }
 
 function message(error: unknown): string {

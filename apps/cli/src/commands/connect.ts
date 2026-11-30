@@ -2,8 +2,9 @@ import { once } from 'node:events'
 import net, { type AddressInfo } from 'node:net'
 import { HopwireError, listenError } from '../errors.js'
 import { loadOrCreateIdentity } from '../identity.js'
-import { MODE_P2P, MODE_P2P_TEAM, connectGuide, printable, shortKey } from '../output.js'
-import type { BootstrapNode, PeerConnector } from '../p2p.js'
+import { MODE_P2P, MODE_P2P_RELAYED, MODE_P2P_TEAM, connectGuide, printable, relayedLine, shortKey } from '../output.js'
+import type { BootstrapNode, PeerConnector, RelaySetup } from '../p2p.js'
+import type { RelayOption } from '../relay.js'
 import { Supervisor, unlessAborted } from '../supervisor.js'
 import type { TeamKeySource } from '../team-keys.js'
 
@@ -24,6 +25,11 @@ export interface ConnectCommandOptions {
      * lets it in, and connects only to a key a member of that organisation registered
      */
     team?: TeamKeySource
+    /**
+     * --relay (needs --team): when no direct connection to the peer comes about, go through the relay of the edge of
+     * the account, end-to-end encrypted
+     */
+    relay?: RelayOption
     dataDir: string
     print: (line: string) => void
     /** Bootstrap nodes of the DHT to join; undefined is the public DHT */
@@ -63,6 +69,12 @@ export async function startConnect(options: ConnectCommandOptions): Promise<Runn
         }
     }
 
+    let relay: RelaySetup | undefined
+    if (options.relay !== undefined) {
+        // Loaded only here: without --relay nothing opens a relay socket
+        const { relaySetup } = await import('../relay.js')
+        relay = relaySetup(options.relay, ownKey)
+    }
     const { PeerConnectError, createPeerConnector } = await import('../p2p.js')
     options.signal?.throwIfAborted()
     const connector = createPeerConnector({
@@ -70,6 +82,7 @@ export async function startConnect(options: ConnectCommandOptions): Promise<Runn
         peerKey: options.peerKey,
         service: options.service,
         bootstrap: options.bootstrap,
+        relay,
     })
     // Closed in the order of every command: the listener and its connections, then the DHT node
     const supervisor = new Supervisor()
@@ -81,7 +94,7 @@ export async function startConnect(options: ConnectCommandOptions): Promise<Runn
             const probe = await unlessAborted(connector.open(), options.signal)
             probe.destroy()
         } catch (error) {
-            throw error instanceof PeerConnectError ? connectError(error.code, options, ownKey) : error
+            throw error instanceof PeerConnectError ? connectError(error.code, options, ownKey, error.problem) : error
         }
 
         const clients = new Set<net.Socket>()
@@ -98,7 +111,12 @@ export async function startConnect(options: ConnectCommandOptions): Promise<Runn
                     bridge(client, connector, (error) => {
                         // The client only sees a closed connection; the reason is said here
                         const code = error instanceof PeerConnectError ? error.code : 'UNKNOWN'
-                        options.print(connectError(code, options, ownKey).message)
+                        const problem = error instanceof PeerConnectError ? error.problem : null
+                        options.print(
+                            error instanceof PeerConnectError && error.limit
+                                ? `Limit        ${problem ?? 'a limit of the relay'}`
+                                : connectError(code, options, ownKey, problem).message
+                        )
                     }),
                 (host) => {
                     const shown = printableHost(host)
@@ -128,7 +146,8 @@ export async function startConnect(options: ConnectCommandOptions): Promise<Runn
         options.signal?.throwIfAborted()
         const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
-        options.print(organisation === null ? MODE_P2P : MODE_P2P_TEAM)
+        const relayed = connector.relayed() && options.relay !== undefined
+        options.print(relayed ? MODE_P2P_RELAYED : organisation === null ? MODE_P2P : MODE_P2P_TEAM)
         options.print(
             `Forwarding   ${url} -> peer ${options.peerKey}${options.service === null ? '' : ` (service ${options.service})`}`
         )
@@ -137,6 +156,9 @@ export async function startConnect(options: ConnectCommandOptions): Promise<Runn
             options.print(
                 `Team         ${organisation}: the peer is a machine of a member, and this machine's key is registered there`
             )
+        }
+        if (relayed && options.relay !== undefined) {
+            options.print(relayedLine(options.relay.edgeUrl))
         }
         // What reaches the peer is recorded there (spec decision 112): said before anything is sent
         options.print(CONNECT_RECORDING_NOTICE)
@@ -267,9 +289,18 @@ function bridge(client: net.Socket, connector: PeerConnector, onUnreachable: (er
 }
 
 /** One sentence for a stream that could not be opened: what happened and what to do. */
-function connectError(code: string, options: ConnectCommandOptions, ownKey: string): HopwireError {
+function connectError(
+    code: string,
+    options: ConnectCommandOptions,
+    ownKey: string,
+    relayProblem: string | null = null
+): HopwireError {
     const peer = shortKey(options.peerKey)
     switch (code) {
+        case 'relay':
+            return new HopwireError(
+                `No direct connection to the peer ${peer} came about, and the relay did not connect either: ${relayProblem ?? 'it failed'}.`
+            )
         case 'PEER_NOT_FOUND':
             return new HopwireError(
                 `No peer with the key ${peer} was found; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml).`
@@ -298,9 +329,9 @@ function connectError(code: string, options: ConnectCommandOptions, ownKey: stri
                     : `The peer ${peer} was found but did not accept the connection; if your teammate uses --allow instead of --team, it has to list this machine's key ${ownKey}. Otherwise try again in a minute.`
             )
         default:
-            // Hole punching failed in one of its ways; V1 has no relay to fall back to
+            // Hole punching failed in one of its ways, and no relay was asked for
             return new HopwireError(
-                `No direct connection to the peer ${peer} was possible (${code}); Hopwire has no relay, so try again from another network.`
+                `No direct connection to the peer ${peer} was possible (${code}); try again from another network, or, on the Team plan, connect through the relay of the edge with --team --relay (your teammate shares with --relay too).`
             )
     }
 }

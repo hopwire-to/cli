@@ -47,6 +47,9 @@ p2p:
     # Instead of the list: only machines of the members of your organisation (Team plan, `hopwire login`).
     # The control plane of your account then names the keys of the team; your traffic still passes no server.
     # team: true
+    # With team: teammates whose network allows no direct connection (UDP blocked, strict NAT on both sides) come
+    # in through the relay of your account's edge on port 443, end-to-end encrypted. Direct P2P is tried first.
+    # relay: true
 
 # One entry per local service; the name shows in the inspector and is what a teammate passes to --service.
 # Every service gets a loopback entry point, counted up from 4041 in the order of this file (the port of the

@@ -15,6 +15,7 @@ import { openOwnLog } from './data-dir-holder.js'
 import type { Admission, BootstrapNode } from './p2p.js'
 import { createProxyServer } from './proxy-server.js'
 import { Supervisor } from './supervisor.js'
+import type { RelayListenerEvent, RelayOption } from './relay.js'
 import type { TeamEvent, TeamKeySource } from './team-keys.js'
 
 /**
@@ -85,6 +86,13 @@ export interface ServeOptions {
     team?: TeamKeySource
     /** A change of the list of the team */
     onTeamEvent?: (event: TeamEvent, organisation: string) => void
+    /**
+     * --relay (needs --team): teammates without a direct connection reach the shared services and the log through
+     * the relay of the edge of the account, end-to-end encrypted
+     */
+    relay?: RelayOption
+    /** A change of the relay after the start */
+    onRelayEvent?: (event: RelayListenerEvent | { type: 'off'; problem: string }) => void
     /** Bootstrap nodes of the DHT to join when sharing; undefined is the public DHT */
     bootstrap?: BootstrapNode[]
     /** --force: stop the tunnel that holds the data directory (SIGINT, as Ctrl+C does) and take it */
@@ -144,6 +152,8 @@ export interface Serving {
     peerKey: string | null
     /** With --team: the organisation whose members are let in and how many keys that were at the start */
     team: { organisation: string; keys: number } | null
+    /** With --relay: the edge it goes through, and why its listen socket is not open yet (null when it is) */
+    relay: { edgeUrl: URL; problem: string | null } | null
     /**
      * Settles when the tunnel can no longer do what it was started for: the edge gave the subdomain of a public
      * service to another tunnel or no longer accepts the token, or the control plane no longer names the keys of
@@ -219,6 +229,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
         const endings: Array<Promise<HopwireError>> = []
         let peerKey: string | null = null
         let team: Serving['team'] = null
+        let relay: Serving['relay'] = null
         if (options.share) {
             proceed()
             const identity = await loadOrCreateIdentity(options.dataDir)
@@ -238,6 +249,12 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 team = { organisation: keys.organisation, keys: keys.size }
                 endings.push(keys.ended)
             }
+            let relaySetup: import('./p2p.js').RelaySetup | undefined
+            if (options.relay !== undefined) {
+                // Loaded only here: without --relay nothing opens a relay socket
+                const relayModule = await import('./relay.js')
+                relaySetup = relayModule.relaySetup(options.relay, identity.publicKey.toString('hex'))
+            }
             // Loaded only here: without sharing no DHT node and no swarm exist
             const { startSharing } = await import('./p2p.js')
             const sharing = await startSharing({
@@ -248,9 +265,14 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 admission,
                 bootstrap: options.bootstrap,
                 signal: options.signal,
+                relay: relaySetup,
+                onRelayEvent: options.onRelayEvent,
             })
             supervisor.add('p2p', () => sharing.close())
             peerKey = sharing.peerKey
+            if (options.relay !== undefined) {
+                relay = { edgeUrl: options.relay.edgeUrl, problem: sharing.relayProblem }
+            }
         }
 
         // The connections to the edge are closed side by side: each waits for the edge to confirm, and an edge that
@@ -371,6 +393,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
             logLength: log.length,
             peerKey,
             team,
+            relay,
             ended: endings.length > 0 ? Promise.race(endings) : new Promise<HopwireError>(() => {}),
             close: supervisor.close,
         }

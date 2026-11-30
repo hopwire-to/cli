@@ -207,6 +207,40 @@ describe('control-plane client', () => {
         })
     })
 
+    describe('relayToken', () => {
+        const KEY = 'ab'.repeat(32)
+
+        it('gets a relay token for the key registered with the team keys, with its lifetime as a duration', async () => {
+            account.plan = 'team'
+            await client().teamKeys(KEY)
+            const issued = await client().relayToken(KEY)
+            expect(issued.token.split('.')).toHaveLength(3)
+            expect(issued.expiresInMs).toBe(300_000)
+            expect(controlPlane.requests.at(-1)).toMatchObject({
+                path: '/api/v1/relay-tokens',
+                body: JSON.stringify({ peerKey: KEY }),
+            })
+        })
+
+        it('prints the sentence of the control plane for a refusal, with its code', async () => {
+            expect((await failure(client().relayToken(KEY))).message).toContain('(team_plan_required)')
+            account.plan = 'team'
+            expect((await failure(client().relayToken(KEY))).message).toContain('(team_key_not_registered)')
+        })
+
+        it('refuses an answer without a lifetime, and caps a long one at five minutes', async () => {
+            controlPlane.override = () => ({ status: 200, body: JSON.stringify({ token: 'a.b.c' }) })
+            expect((await failure(client().relayToken(KEY))).message).toContain('a relay token')
+            controlPlane.override = () => ({ status: 200, body: JSON.stringify({ token: 'a.b.c', expiresIn: 86_400 }) })
+            expect((await client().relayToken(KEY)).expiresInMs).toBe(300_000)
+        })
+
+        it('says that a control plane without the relay offers none', async () => {
+            controlPlane.override = () => ({ status: 404, body: '{}' })
+            expect((await failure(client().relayToken(KEY))).message).toContain('offers no relay (404)')
+        })
+    })
+
     describe('connectToken', () => {
         it('asks for a reserved subdomain and answers the token for it', async () => {
             const issued = await client().connectToken('my-app')

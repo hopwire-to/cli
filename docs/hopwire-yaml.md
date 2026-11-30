@@ -73,6 +73,7 @@ p2p:
     allow:            # optional
         - <public key>
     team: false       # optional, instead of allow
+    relay: false      # optional, needs team
     allowAgents: false  # optional
 services:             # required, at least one
     <name>:
@@ -262,6 +263,26 @@ The list is validated whether or not `p2p.share` is `true`, and only has an effe
 | Not logged in | `hopwire.yaml: p2p.team is true, which needs an account in an organisation on the Team plan, but this machine is not logged in; run hopwire login first, or list the keys under p2p.allow instead.` |
 | The organisation is on another plan | The sentence of the control plane, ending in `(team_plan_required)` |
 
+### `p2p.relay`
+
+| | |
+|---|---|
+| Type | boolean |
+| Required | no |
+| Default | `false` |
+
+`true` lets teammates whose network allows no direct P2P connection (UDP blocked, or both sides behind a strict NAT) come in through the relay of your account's edge. It is `--relay` of `hopwire http`, see [Private mode](./private-mode.md#through-the-relay-of-the-edge---relay).
+
+- It needs `p2p.team: true`, and with it the Team plan and `hopwire login`. The relay only pairs machines of one organisation.
+- Direct P2P keeps working next to it. A connection that comes in through the relay is end-to-end encrypted between the two machines; the edge passes on bytes it cannot read and sees addresses, your organisation, keys and byte counts, never content.
+- `hopwire up` gets short-lived relay tokens from the control plane of your account and keeps a WebSocket to the edge of the account open while it runs. The start output has a `Relay` line, and the first relayed connection prints the `Mode         private, relayed (...)` line once.
+- Teammates add `--team --relay` to `hopwire connect` and `hopwire watch`.
+
+| Problem | Message |
+|---|---|
+| Not `true` or `false` | `hopwire.yaml: p2p.relay must be true or false.` |
+| Without `p2p.team: true` | `hopwire.yaml: p2p.relay needs p2p.team: true; the relay of the edge (Team plan) only pairs machines of one organisation.` |
+
 ### `p2p.allowAgents`
 
 | | |
@@ -401,7 +422,7 @@ See [Basic Auth](#basic-auth) for how it behaves and what to watch out for.
 | An unknown key in a service | `hopwire.yaml: services.web.port is not a key Hopwire knows; a service takes local, public, subdomain and auth.` |
 | A section that is not a mapping | `hopwire.yaml: inspector must be a mapping with the key port.` |
 
-The same pattern holds for the other sections: `edge takes url`, `controlPlane takes url`, `p2p takes share, allow, team and allowAgents`, `auth takes basic`.
+The same pattern holds for the other sections: `edge takes url`, `controlPlane takes url`, `p2p takes share, allow, team, allowAgents and relay`, `auth takes basic`.
 
 How messages are built:
 
@@ -492,6 +513,8 @@ The `Mode` line of a service is one of:
 | public | `true` | `Mode         public and private P2P (public URL through the edge, plus direct P2P with the teammates you choose)` |
 
 With `p2p.team: true` the two lines of a shared service read `Mode         private (direct P2P with your team only: end-to-end encrypted, your traffic passes no server; the control plane of your account names the keys of the team)` and `Mode         public and private P2P (public URL through the edge, plus direct P2P with your team only)`.
+
+With `p2p.relay: true` a `Relay` line follows (`Relay        on: teammates without a direct connection reach this machine through the edge at <edge>; ...`, or `Relay        not connected yet (<problem>); trying again, direct P2P works meanwhile`), and the first connection that comes in through the relay prints `Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)` once.
 
 A public service with `auth.basic` marks its URL: `Public URL   <url> (asks for the user and password of auth.basic)`. If the edge did not report a URL, the line reads `Public URL   subdomain <name> (the edge did not report its URL)`.
 

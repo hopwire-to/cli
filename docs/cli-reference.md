@@ -32,7 +32,7 @@ Running `hopwire` without a command prints the help.
 
 **Public mode** (`--public`, or `public: true` in `hopwire.yaml`) serves the service under a public URL through the edge. It needs an account (`hopwire login`). Requests pass through the edge.
 
-Private mode never reads the edge URL, the token or the stored account. The one exception is `--team` (Team plan): it reads the stored account and asks its control plane for the keys of your team's machines. Your traffic still passes no server.
+Private mode never reads the edge URL, the token or the stored account. The exceptions are `--team` and `--relay` (Team plan). `--team` reads the stored account and asks its control plane for the keys of your team's machines; your traffic still passes no server. `--relay` (needs `--team`) also gets short-lived relay tokens from the control plane, and a connection that cannot be made directly goes through the edge of the account as end-to-end encrypted bytes the edge cannot read. Direct P2P is always tried first.
 
 ## Global options
 
@@ -94,7 +94,7 @@ It stops only a tunnel it can be sure of: one that recorded itself in `holder.js
 
 ```text
 hopwire http <port> [--listen <port>] [--inspect <port> | --no-inspect] [--name <service>]
-                    [--share [--allow <pubkey>]... | --share --team] [--public [--subdomain <name>]]
+                    [--share [--allow <pubkey>]... | --share --team [--relay]] [--public [--subdomain <name>]]
 ```
 
 Opens an entry point on `127.0.0.1` and forwards every request to `http://127.0.0.1:<port>`. Each exchange is written to the traffic log, printed as one line and shown in the inspector. Request and response bodies are captured up to 2 MB each; larger bodies are still forwarded in full.
@@ -118,6 +118,7 @@ Without `--share` and `--public`, nothing but loopback is opened.
 | `--share` | off | Let teammates reach the service (`hopwire connect`) and follow the traffic log (`hopwire watch`) directly over P2P. The log holds headers and bodies as captured, including credentials |
 | `--allow <pubkey>` | every key | With `--share` only: only this public key may connect or watch. Can be given several times. 64 hexadecimal characters, as `hopwire id` prints them |
 | `--team` | off | With `--share` only: only machines of the members of your organisation may connect or watch. Needs the Team plan and `hopwire login`. The control plane of the account gets the public key of this machine and names the keys of the team; the list is fetched again about once a minute. Cannot be combined with `--allow`. See [Private mode](./private-mode.md#share-with-your-team-only---team) |
+| `--relay` | off | With `--share --team` only (Team plan): teammates whose network allows no direct P2P connection (UDP blocked, or both sides behind a strict NAT) come in through the relay of your account's edge, end-to-end encrypted; the edge sees addresses, your organisation, keys and byte counts, never content. Direct P2P keeps working next to it. `--relay` without `--team` is refused. See [Private mode](./private-mode.md#through-the-relay-of-the-edge---relay) |
 | `--public` | off | Serve the service under a public URL through the edge. Needs an account (`hopwire login`; the edge is the one its control plane named) or, for a local edge, `HOPWIRE_EDGE_URL` and `HOPWIRE_DEV_TOKEN` |
 | `--force` | off | When another tunnel holds the data directory, stop it as Ctrl+C does and start in its place (see [The data directory](#the-data-directory)) |
 | `--no-agent` | the socket is on | Do not let a coding agent on this machine read the traffic. By default it can, through `hopwire mcp` and a socket only your user can open (`<data directory>/run/agent.sock`); nothing reads it until you register `hopwire mcp` with an agent, and what the agent reads goes to its model provider. See [Coding agents](./coding-agents.md) |
@@ -149,6 +150,12 @@ The `Mode` line is one of:
 | `--public` | `Mode         public (public URL through the edge; needs a token, requests pass through the edge)` |
 | both | `Mode         public and private P2P (public URL through the edge, plus direct P2P with the teammates you choose)` |
 | `--public --share --team` | `Mode         public and private P2P (public URL through the edge, plus direct P2P with your team only)` |
+
+With `--relay` a `Relay` line follows: `Relay        on: teammates without a direct connection reach this machine through the edge at <edge>; the edge sees addresses, your organisation, keys and byte counts, never content`, or `Relay        not connected yet (<problem>); trying again, direct P2P works meanwhile`. When the first teammate comes in through the relay, the tunnel prints once:
+
+```text
+Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)
+```
 
 With `--public` a `Public URL` line follows `Forwarding`. A logged-in tunnel adds a `Usage` line after it (see [Plans, limits and usage](#plans-limits-and-usage)). With `--share` a `Peer key` line and a `Notice` line follow `Traffic log`:
 
@@ -261,6 +268,7 @@ The file format has its own page. In short:
 | `agent` | `true` | `false` is `--no-agent` for every service: no coding agent can read the traffic. `true` is `--agent` |
 | `p2p.allowAgents` | `false` | Same as `--allow-agents`. Needs `p2p.share: true` |
 | `p2p.team` | `false` | Same as `--team`: only machines of the members of your organisation. Needs `p2p.share: true`, the Team plan and `hopwire login`; not together with `p2p.allow` |
+| `p2p.relay` | `false` | Same as `--relay`: teammates without a direct connection come in through the relay of the edge. Needs `p2p.team: true` |
 | `services.<name>.local` | required | The local service: an `http` URL on this machine without a path, for example `http://127.0.0.1:3000` |
 | `services.<name>.public` | `false` | Serve it under a public URL |
 | `services.<name>.subdomain` | the fixed `t-...` URL of your organisation | Same rule as `--subdomain` |
@@ -359,7 +367,7 @@ hopwire id --data-dir ./second-identity
 ## hopwire connect
 
 ```text
-hopwire connect <peer-key> --port <port> [--service <name>] [--allow-host <host>]... [--team]
+hopwire connect <peer-key> --port <port> [--service <name>] [--allow-host <host>]... [--team [--relay]]
 ```
 
 Opens a listener on `127.0.0.1:<port>`. Every TCP connection to it becomes one end-to-end encrypted stream to the teammate's machine and reaches the service they share. Requests that arrive this way are recorded in the teammate's traffic log.
@@ -368,7 +376,7 @@ The listener answers requests made to `127.0.0.1:<port>` or `localhost:<port>`. 
 
 The peer is contacted once before the listener opens, so a wrong key, a refusal or a failed connection is reported at once and not on the first request.
 
-There is no relay. If no direct connection is possible between the two networks, the command fails.
+Without `--relay`, the command fails if no direct connection is possible between the two networks. With `--team --relay` (Team plan) it goes through the relay of your account's edge then, end-to-end encrypted, when the teammate shares with `--relay` too. Once a connection went through the relay, later connections of that run use it too; if the relay fails, the direct path is tried again.
 
 ### Argument
 
@@ -384,6 +392,7 @@ There is no relay. If no direct connection is possible between the two networks,
 | `--service <name>` | the peer's only service | Service of the teammate, when it shares more than one. At most 255 bytes |
 | `--allow-host <host>` | none | Also answer requests whose `Host` header is this name, with or without a port (`app.test`, `app.test:8080`). Can be given several times |
 | `--team` | off | For a teammate who shares with `--team`: registers the key of this machine with your organisation (`hopwire login` first) and connects only to a machine of one of its members |
+| `--relay` | off | With `--team` only: when no direct connection comes about, go through the relay of your account's edge (the teammate shares with `--relay`); end-to-end encrypted, and the machine that answers must have the peer key you asked for |
 
 ### Output
 
@@ -395,6 +404,13 @@ Notice       The peer records everything you send through this connection in its
 ```
 
 With `--service` the `Forwarding` line ends with `(service <name>)`. The `Notice` line is printed on every start, before anything is sent.
+
+When the connection went through the relay, the first two lines are:
+
+```text
+Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)
+Relay        through the edge at <edge>: no direct connection came about; the edge sees addresses, your organisation, keys and byte counts, never content
+```
 
 A connection that fails later closes the client's connection and prints the reason as one line. A request that was refused for its `Host` prints a `Refused` line naming the host, once per host.
 
@@ -408,7 +424,10 @@ A connection that fails later closes the client's connection and prints the reas
 | `The peer runs several services; choose one with --service <name>.` | The teammate runs `hopwire up` with more than one service |
 | `The peer has no service named "..."` | Wrong `--service` |
 | `The peer ... did not answer in time` | No answer within 30 seconds |
-| `No direct connection to the peer ... was possible` | Hole punching failed. Try from another network |
+| `No direct connection to the peer ... was possible` | Hole punching failed. Try from another network, or on the Team plan use `--team --relay` on both sides |
+| `No direct connection to the peer ... came about, and the relay did not connect either` | With `--relay`: the relay failed too; the message says why, for example that the teammate's tunnel runs without `--relay` |
+| `Limit        ...` | With `--relay`: the organisation reached a relay limit (20 relayed connections at once, or 20 GB relayed per UTC day, provisional); the relayed connection is closed |
+| `--relay only works together with --team` | Add `--team`, or leave `--relay` out |
 | `The peer did not understand this connect request` | The two sides run different versions |
 
 ### Examples
@@ -427,7 +446,7 @@ hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd
 ## hopwire watch
 
 ```text
-hopwire watch <log-key> [--replay-target <url>] [--inspect <port>] [--team]
+hopwire watch <log-key> [--replay-target <url>] [--inspect <port>] [--team [--relay]]
 ```
 
 Replicates a teammate's traffic log live to this machine and shows it in the inspector, next to this machine's own log. Each exchange of the teammate's log is also printed as one line.
@@ -449,6 +468,7 @@ Replays from the inspector go to `--replay-target`, a service on your own machin
 | `--replay-target <url>` | Replay off | Local service that replays are sent to: an `http` URL on this machine without a path, for example `http://127.0.0.1:3000` |
 | `--inspect <port>` | `4040` | Loopback port of the inspector. `0` picks a free one |
 | `--team` | off | For a teammate who shares with `--team`: registers the key of this machine with your organisation (`hopwire login` first), so the sharer lets it in |
+| `--relay` | off | With `--team` only: when no direct connection comes about, or the DHT cannot be reached at all, go through the relay of your account's edge (the teammate shares with `--relay`); end-to-end encrypted |
 | `--agent` | off | A coding agent on this machine may read the exchanges the teammate allowed for agents (`--allow-agents`) and replay them to `--replay-target`, through `hopwire mcp`; never on without it. See [Coding agents](./coding-agents.md#a-teammates-log) |
 | `--force` | off | As for `hopwire http`: stop the tunnel that holds the data directory first |
 
@@ -462,6 +482,8 @@ Replay to    http://127.0.0.1:3000
 Inspector    http://127.0.0.1:4040/<key>
 ```
 
+When the log came through the relay, the `Mode` line is `Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)` and a `Relay        through the edge at <edge>: ...` line follows it.
+
 Without `--replay-target` the fourth line is:
 
 ```text
@@ -473,7 +495,9 @@ Replay       off; start hopwire watch with --replay-target <url> to replay to a 
 | Message starts with | Meaning |
 | --- | --- |
 | `Nobody is sharing the log ... right now` | Wrong key, no network, or the teammate's tunnel is not running or not shared. |
-| `The sharer of the log ... was found but no connection came about` | No direct connection was possible (there is no relay), or the sharer uses `--allow` and this machine's key is not on the list (the message prints the key to hand over), or the sharer uses `--team`: then add `--team` |
+| `The sharer of the log ... was found but no connection came about` | No direct connection was possible (on the Team plan `--team --relay` goes through the relay of the edge then), or the sharer uses `--allow` and this machine's key is not on the list (the message prints the key to hand over), or the sharer uses `--team`: then add `--team` |
+| `Nobody shares the log ... on the DHT, and the relay did not connect either` | With `--relay`: no sharer on the DHT and none through the relay; the message says why |
+| `The sharer of the log ... was found but no direct connection came about, and the relay did not connect either` | With `--relay`: hole punching and the relay both failed; the message says why |
 | `That is the key of the traffic log on this machine` | `watch` takes the log key a teammate shared |
 
 ### Examples
@@ -636,7 +660,7 @@ Without `--network` the command opens no network connection at all and changes n
 
 | Option | What it does |
 | --- | --- |
-| `--network` | Also test whether this network allows direct P2P connections, which is what `--share`, `hopwire connect` and `hopwire watch` need. For that the command joins the public HyperDHT for a few seconds; its nodes see your IP address, as they do with `--share`. It announces nothing and contacts no server of ours |
+| `--network` | Also test whether this network allows direct P2P connections, which is what `--share`, `hopwire connect` and `hopwire watch` need. For that the command joins the public HyperDHT for a few seconds; its nodes see your IP address, as they do with `--share`. It announces nothing. On a logged-in machine it also asks the edge of the account whether its relay (`--team --relay`) answers, with a listen request without a token: the edge sees the IP address of this machine, nothing else. Without a login it contacts no server of ours |
 
 ### Output
 
@@ -650,18 +674,27 @@ Traffic log  present, mode 0700
 Account      logged in at https://hopwire.to, edge wss://edge.hwr.sh; config.json present, mode 0600
 Config       hopwire.yaml can be used: 2 services, 1 public, P2P sharing off
 Network      not checked. hopwire doctor --network tests whether this network allows direct P2P connections; for that it joins the public DHT, whose nodes see your IP address
+Relay        not checked. hopwire doctor --network also tests whether the relay of your edge (--team --relay, Team plan) can be reached from here, when this machine is logged in
 ```
 
 A file that others on the machine can get at is named with the mode it should have. A `hopwire.yaml` that cannot be used is reported with the same sentence `hopwire up` would give.
 
-With `--network` the last line is one of:
+With `--network` the `Network` line is one of:
 
 | Line | What it means |
 | --- | --- |
 | `direct P2P works: ...` | This machine can be reached from outside as it is. |
 | `direct P2P should work: ...` | The network keeps one outside port per connection, so hole punching has something to aim at. |
-| `direct P2P will often fail from here: ...` | The network picks a new outside port for every destination (a symmetric NAT). A teammate on a network that keeps its port can still connect; two networks of this kind cannot. There is no relay. Public mode works. |
-| `the DHT could not be reached within 15 seconds; ...` | No answer from the DHT, for example behind a firewall that blocks UDP. Private mode with teammates will not work from this network. |
+| `direct P2P will often fail from here: ...` | The network picks a new outside port for every destination (a symmetric NAT). A teammate on a network that keeps its port can still connect; two networks of this kind cannot connect directly. On the Team plan `--team --relay` goes through the relay of the edge then. Public mode works. |
+| `the DHT could not be reached within 15 seconds; ...` | No answer from the DHT, for example behind a firewall that blocks UDP. Direct P2P with teammates will not work from this network. On the Team plan `--team --relay` goes through the relay of the edge instead. |
+
+and the `Relay` line one of:
+
+| Line | What it means |
+| --- | --- |
+| `the relay of <edge> can be reached from here: --team --relay works on this network when direct P2P does not` | The edge of your account answered on its relay path. |
+| `the relay of <edge> cannot be reached from here (<problem>)` | The edge did not answer on its relay path, for example because a firewall blocks it. |
+| `not checked: this machine is not logged in, or its account has no edge yet (the relay is for --team --relay on the Team plan)` | There is no edge to ask. |
 
 ---
 
@@ -777,7 +810,7 @@ Too many arguments; the command is hopwire http <port>
 
 ## Plans, limits and usage
 
-A public tunnel of a logged-in CLI runs under the plan (Free, Pro or Team) of the organisation its API token acts in, and the edge enforces the plan's daily limits. Private mode has no limits and needs no account. A tunnel with `HOPWIRE_DEV_TOKEN` on a local edge has no plan.
+A public tunnel of a logged-in CLI runs under the plan (Free, Pro or Team) of the organisation its API token acts in, and the edge enforces the plan's daily limits. Private mode has no limits and needs no account; the one exception is the relay of `--relay` (Team plan), which allows each organisation at most 20 relayed connections at once and 20 GB relayed per UTC day (provisional), counted apart from the plan's data limit. A tunnel with `HOPWIRE_DEV_TOKEN` on a local edge has no plan.
 
 - At a daily limit the public URL answers `429` until 00:00 UTC. There is no overage and nobody is charged for it, unless the owner switched on metered usage on Pro or Team: then requests and data beyond the daily limits are served and billed, up to a monthly cap ([Public mode, Metered usage](./public-mode.md#metered-usage-optional)).
 - The limits cover requests per day, data per day, in-flight time and the number of tunnels online at once, plus the longest single response and, on Free, an idle disconnect after 24 hours without a request.

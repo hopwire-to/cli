@@ -148,3 +148,26 @@ declare module 'hyperswarm' {
         on(event: 'connection', listener: (connection: NoiseStream) => void): this
     }
 }
+
+declare module '@hyperswarm/secret-stream' {
+    import type { Duplex } from 'node:stream'
+    import type { KeyPair, NoiseStream } from 'hyperdht'
+
+    /**
+     * The Noise stream of the DHT path over any duplex (the relay of --relay): the same handshake and encryption.
+     * The raw stream carries the bytes; when it has `send`/`trySend` and emits `message`, datagrams go over it too.
+     */
+    export interface SecretStream extends NoiseStream {
+        /** Resolves with true once the handshake is complete, with false when the stream was destroyed before */
+        readonly opened: Promise<boolean>
+        /** Sends an empty message every `ms` while nothing else is sent, so an idle stream is not taken for dead */
+        setKeepAlive(ms: number): void
+    }
+
+    const NoiseSecretStream: new (
+        isInitiator: boolean,
+        rawStream: Duplex,
+        options?: { keyPair?: KeyPair }
+    ) => SecretStream
+    export default NoiseSecretStream
+}

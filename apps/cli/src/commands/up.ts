@@ -6,6 +6,7 @@ import {
     MODE_LOCAL,
     MODE_P2P,
     MODE_P2P_TEAM,
+    relayLine,
     MODE_PUBLIC,
     MODE_PUBLIC_P2P,
     MODE_PUBLIC_P2P_TEAM,
@@ -13,6 +14,7 @@ import {
     agentLine,
     agentOffLine,
     formatExchange,
+    formatRelayEvent,
     formatTeamEvent,
     formatUsage,
     shareNotice,
@@ -20,6 +22,7 @@ import {
 } from '../output.js'
 import type { BootstrapNode } from '../p2p.js'
 import { startServing, type ConnectTokenSource, type ServedService, type ServiceOptions } from '../serve.js'
+import type { RelayOption } from '../relay.js'
 import type { TeamKeySource } from '../team-keys.js'
 import { formatBridgeEvent } from './http.js'
 
@@ -41,6 +44,8 @@ export interface UpCommandOptions {
     connectTokens?: ConnectTokenSource
     /** With p2p.team: the control plane of the account, which names the keys of the team */
     team?: TeamKeySource
+    /** With p2p.relay (needs p2p.team): teammates without a direct connection come in through the relay of the edge */
+    relay?: RelayOption
     /** Bootstrap nodes of the DHT to join with p2p.share; undefined is the public DHT */
     bootstrap?: BootstrapNode[]
     /** Where the built inspector UI lies; defaults to the copy that ships with the CLI */
@@ -118,6 +123,8 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
         allow: config.allow ?? [],
         team: options.team,
         onTeamEvent: (event, organisation) => options.print(formatTeamEvent(event, organisation)),
+        relay: options.relay,
+        onRelayEvent: (event) => options.print(formatRelayEvent(event)),
         bootstrap: options.bootstrap,
         inspectorFiles: options.inspectorFiles,
         agent: options.agent,
@@ -166,6 +173,9 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
     if (serving.peerKey !== null) {
         options.print(`Peer key     ${serving.peerKey}`)
         options.print(shareNotice(access, 'p2p.allow in hopwire.yaml'))
+        if (serving.relay !== null) {
+            options.print(relayLine(serving.relay.edgeUrl, serving.relay.problem))
+        }
         if (config.allowAgents) {
             options.print(AGENTS_ALLOWED_LINE)
         }
@@ -200,6 +210,7 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
                       logKey: serving.logKey,
                       allowed: access,
                       restrictWith: 'p2p.allow in hopwire.yaml',
+                      relay: serving.relay !== null,
                   },
         inspector: serving.inspectorUrl !== null,
         widenWith: { share: 'p2p.share: true in hopwire.yaml', public: 'public: true on a service' },

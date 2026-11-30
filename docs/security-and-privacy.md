@@ -92,6 +92,8 @@ The token is sent to the control plane it was stored with and to nothing else: `
 | `hopwire http <port>`, `hopwire up` without `p2p.share` and without a public service | None beyond loopback |
 | `hopwire id`, `hopwire logout` | None |
 | `--share`, `p2p.share: true`, `hopwire connect`, `hopwire watch` | The public HyperDHT, and direct connections to your teammates |
+| `--team` (`p2p.team`), Team plan | In addition, the control plane of your login, for the public keys of your team's machines |
+| `--team --relay` (`p2p.relay`), Team plan | In addition, the control plane for relay tokens, and the edge of your account over a WebSocket on port 443: the sharer holds one open for teammates, and `hopwire connect` and `hopwire watch` open one only when no direct connection comes about. End-to-end encrypted |
 | `--public`, a service with `public: true` | The edge, and the control plane of your login for connect tokens |
 | `hopwire login` | The control plane you name with `--api` (else the one of your last login, else `https://hopwire.to`), once |
 | Agent socket (on by default), `hopwire mcp` | None: a Unix socket on this machine. The coding agent that runs `hopwire mcp` sends what the tools return to its model provider |
@@ -104,7 +106,9 @@ Mode         private (local only, no network connection beyond loopback)
 
 Private mode never contacts the edge or the control plane. A login stored on the machine is not even read unless a tunnel is public.
 
-The one exception is `--team` (`p2p.team` in `hopwire.yaml`, Team plan), and only when you use it. A command with `--team` reads the stored login and sends the control plane the public key of the machine. The control plane stores that key with the API token of the machine and answers with the public keys of the machines of your organisation's members; the sharing CLI lets exactly those in and asks again about once a minute. Nothing else is sent: no traffic, no log content, no log key, no name of the machine. The key goes when the API token is revoked.
+The first exception is `--team` (`p2p.team` in `hopwire.yaml`, Team plan), and only when you use it. A command with `--team` reads the stored login and sends the control plane the public key of the machine. The control plane stores that key with the API token of the machine and answers with the public keys of the machines of your organisation's members; the sharing CLI lets exactly those in and asks again about once a minute. Nothing else is sent: no traffic, no log content, no log key, no name of the machine. The key goes when the API token is revoked.
+
+`--relay` (`p2p.relay`, needs `--team`) adds two contacts, again only when you use it. The CLI asks the control plane for a relay token for the key the machine registered with `--team`: a signed token, valid for 5 minutes, that names your account, your organisation, the plan and that key. And it opens a WebSocket to the edge of your account: the sharer at start, `hopwire connect` and `hopwire watch` only when no direct connection comes about. See [Through the relay](#through-the-relay---relay).
 
 ### No telemetry
 
@@ -131,7 +135,7 @@ This prints two keys. They do different things:
 
 ### What it guarantees
 
-- Connections run directly between the two machines over HyperDHT and are encrypted with Noise between your key and your teammate's key. There is no server of ours in the path and no relay.
+- Connections run directly between the two machines over HyperDHT and are encrypted with Noise between your key and your teammate's key. There is no server of ours in the path, unless you opt in to the relay with `--relay` on the Team plan; even then the connection stays encrypted end to end between the two machines.
 - A teammate's log is read-only on the watcher's side. Replays in `hopwire watch` go to the watcher's own `--replay-target` on loopback and are written to the watcher's own log, never to yours.
 - With an allowlist, every other key is refused before it can exchange a byte with your service or your log:
 
@@ -155,11 +159,26 @@ Read these before you share. The CLI prints the first three as a one-line `Notic
 - **The shared log is the whole log of the data directory**, earlier runs included, whether those runs were shared or not. If the directory holds traffic your teammate should not see, share from a fresh one with `--data-dir`.
 - **Without `--allow`, the peer key is not a secret.** Sharing announces it to the DHT, whose nodes see it, and anyone who knows it can reach the shared service. Without `--allow`, anyone with the log key can read the log.
 - **DHT nodes see metadata.** The nodes of the public HyperDHT see IP addresses, public keys and discovery keys. They never see content, and a discovery key does not reveal the log key.
-- **Your teammate learns your IP address**, and you learn theirs. The connection is direct.
+- **Your teammate learns your IP address**, and you learn theirs. The connection is direct, unless it goes through the relay of `--relay`.
 - **With `hopwire connect`, the teammate records what you send.** Everything you send through the connection lands in their traffic log, headers, cookies, form fields and passwords included, and they can share that log with others. The CLI prints a `Notice` line saying so every time you connect.
 - **Sharing cannot be taken back.** `hopwire watch` downloads the whole log to the watcher's disk. Stopping your tunnel stops new entries from reaching them; it does not remove their copy.
-- **No relay.** When no direct connection is possible, the CLI says so and exits. It does not fall back to a server.
+- **A relay only on request.** Without `--relay`, when no direct connection is possible, the CLI says so and exits; it does not fall back to a server. With `--team --relay` on the Team plan it falls back to the relay of the edge, described below, and its mode line then reads `private, relayed`.
 - **A public tunnel is not private.** `--public` together with `--share` prints `Mode         public and private P2P`, and the private claim is not printed for it.
+
+### Through the relay: `--relay`
+
+On the Team plan, `--team --relay` on both sides lets a connection that cannot be made directly go through the edge of your account (a strict NAT on both sides, or a network that blocks UDP). Direct P2P is always tried first. A relayed connection prints:
+
+```
+Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)
+```
+
+- **End to end stays end to end.** Both CLIs open a WebSocket to the edge, and the edge pipes bytes between them. Over that pipe the CLIs run the same Noise handshake as on the direct path. The edge cannot read what passes.
+- **Same organisation only.** The edge pairs two sockets only when both relay tokens name the same organisation. The sharer still decides who gets in on the teammate's public key (the team list), and `hopwire connect` checks that the machine that answered has the key it asked for.
+- **What the edge sees**: the IP addresses of both machines, your organisation, the public keys and topics (the key of the sharing machine, or the discovery key of the log, never the log key), byte counts and timing. Never content.
+- **What the edge keeps**: nothing of a relayed connection beyond the number of relayed bytes per organisation and UTC day, for the daily limit (kept like the other daily numbers). It logs ids, byte counts and close codes, see [What the edge logs](#what-the-edge-logs).
+- **Limits** per organisation: at most 20 relayed connections at once and 20 GB relayed per UTC day (provisional), apart from the plan's data limit. A relayed connection idle for 10 minutes is closed.
+- The edge runs on our own server in Helsinki, Finland.
 
 ## Public mode
 
@@ -195,7 +214,7 @@ The edge then answers `401` to every request without the right credentials, befo
 - No paths, no headers, no bodies, no WebSocket messages. Bodies are streamed through with a bounded window in memory.
 - With the open socket of your CLI: the subdomain, the time it connected, the expiry of its token and, with Basic Auth, the hash of the credentials. With an account also the organisation id, its plan and limits, the time of the last public request (for the idle limit of Free) and what the tunnel has left of today's limits. This goes away with the connection.
 - One timer per tunnel for the moment the token expires.
-- Per organisation, with an account: the numbers of each UTC day (requests, bytes and in-flight time) and which subdomains of the organisation have a tunnel online. The numbers of a day are kept for 8 days, today included, then deleted. No paths, headers or bodies are part of them. Private mode never reaches the edge, so it is never counted.
+- Per organisation, with an account: the numbers of each UTC day (requests, bytes and in-flight time) and which subdomains of the organisation have a tunnel online. The numbers of a day are kept for 8 days, today included, then deleted. No paths, headers or bodies are part of them. Direct private mode never reaches the edge, so it is never counted. With `--relay`, the bytes the relay passed on are counted per organisation and UTC day, as one more number, and kept the same way.
 
 ### What the edge logs
 
@@ -203,7 +222,9 @@ One JSON line per event, with these fields and nothing else: `event`, `subdomain
 
 Events: `object_started`, `cli_connected`, `cli_replaced`, `cli_token_expired`, `cli_token_renewed`, `token_renew_refused`, `cli_disconnected`, `cli_idle_closed`, `connect_refused`, `tunnel_refused`, `limit_reached`, `ledger_unavailable`, `request`, `frame_refused`, `ws_closed`, `usage_answered`, `usage_refused`.
 
-Never paths, headers, bodies, WebSocket messages or close reasons. The routing in front of the tunnel objects never reads a body.
+For the relay of `--relay` the lines carry `org` (the organisation id), `pipe` (a random id per relayed connection) and `bytes` next to the fields above. Events: `relay_listen`, `relay_paired`, `relay_closed`, `relay_dial_closed`, `relay_refused`, `relay_limit`.
+
+Never paths, headers, bodies, WebSocket messages, close reasons, public keys or topics. The routing in front of the tunnel objects never reads a body.
 
 ### Tokens
 
@@ -218,7 +239,7 @@ The request as the client sent it, with the `Host` header unchanged, plus `X-For
 
 ## The control plane
 
-The control plane is used by public mode only and sits outside the data path. It issues connect tokens and never sees a request to your tunnel.
+The control plane is used by public mode, and in private mode by `--team` and `--relay` on the Team plan. It sits outside the data path. It issues connect tokens and relay tokens and never sees a request to your tunnel.
 
 It stores:
 
@@ -230,7 +251,7 @@ It stores:
 - **Usage**: per organisation and UTC day, the numbers of requests, bytes and in-flight time that the control plane fetches from the edge every 5 minutes, and which limit emails went out. Numbers only, never paths, headers or bodies.
 - **Web sessions**: the session cookie's record, with the IP address and user agent of the browser.
 
-It logs one line per connect token it issues, with the user id, the organisation id, the id of the API token, the subdomain and the plan. Neither the API token nor the connect token is ever logged.
+It logs one line per connect token it issues, with the user id, the organisation id, the id of the API token, the subdomain and the plan, and one line per relay token, with the user id, the organisation id and the id of the API token. Neither the API token nor a connect or relay token nor a key is ever logged.
 
 Sign-in, registration and password reset are rate limited; connect tokens are limited to 30 a minute per API token. A password reset revokes every active API token of the account and ends its other sessions.
 

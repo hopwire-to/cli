@@ -7,8 +7,19 @@ import { agentsOnly, createInspectorApi } from '../inspector-api.js'
 import { startInspectorServer } from '../inspector-server.js'
 import { createInterceptor, type Interceptor } from '../interceptor.js'
 import { REMOTE_LOG_BUDGET_BYTES } from '../log.js'
-import { MODE_P2P, MODE_P2P_TEAM, formatExchange, printable, shortKey, watchAgentLine, watchGuide } from '../output.js'
-import type { BootstrapNode } from '../p2p.js'
+import {
+    MODE_P2P,
+    MODE_P2P_RELAYED,
+    MODE_P2P_TEAM,
+    formatExchange,
+    printable,
+    relayedLine,
+    shortKey,
+    watchAgentLine,
+    watchGuide,
+} from '../output.js'
+import type { BootstrapNode, RelaySetup } from '../p2p.js'
+import type { RelayOption } from '../relay.js'
 import { INSPECTOR_FILES } from '../serve.js'
 import { Supervisor, unlessAborted } from '../supervisor.js'
 import type { TeamKeySource } from '../team-keys.js'
@@ -27,6 +38,11 @@ export interface WatchCommandOptions {
      * lets it in
      */
     team?: TeamKeySource
+    /**
+     * --relay (needs --team): when no direct connection to the sharer comes about, go through the relay of the edge
+     * of the account, end-to-end encrypted
+     */
+    relay?: RelayOption
     dataDir: string
     print: (line: string) => void
     /** Bootstrap nodes of the DHT to join; undefined is the public DHT */
@@ -103,15 +119,24 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
                 : printable((await options.team.teamKeys(peerKey, options.signal)).organisation.name)
         proceed()
 
+        let relay: RelaySetup | undefined
+        if (options.relay !== undefined) {
+            // Loaded only here: without --relay nothing opens a relay socket
+            const { relaySetup } = await import('../relay.js')
+            relay = relaySetup(options.relay, peerKey)
+        }
         const { JoinError, joinLog } = await import('../p2p.js')
         const joined = await joinLog({
             identity,
             log: remote,
             bootstrap: options.bootstrap,
             signal: options.signal,
+            relay,
+            onRelayLost: (problem, limit) =>
+                options.print(limit ? `Limit        ${problem}` : `Relay        ${problem}; trying again`),
         }).catch((error: unknown) => {
             throw error instanceof JoinError
-                ? joinError(error.code, logKey, peerKey, options.team !== undefined)
+                ? joinError(error.code, logKey, peerKey, options.team !== undefined, error.relayProblem)
                 : error
         })
         supervisor.add('p2p', () => joined.close())
@@ -194,11 +219,14 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
             )
         )
 
-        options.print(organisation === null ? MODE_P2P : MODE_P2P_TEAM)
+        options.print(joined.relayed ? MODE_P2P_RELAYED : organisation === null ? MODE_P2P : MODE_P2P_TEAM)
         options.print(`Watching     ${logKey} (${remote.length} exchanges)`)
         options.print(`Peer key     ${peerKey}`)
         if (organisation !== null) {
             options.print(`Team         ${organisation}: this machine's key is registered there`)
+        }
+        if (joined.relayed && options.relay !== undefined) {
+            options.print(relayedLine(options.relay.edgeUrl))
         }
         options.print(
             options.replayTarget === null
@@ -224,7 +252,20 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
 }
 
 /** One sentence for a log that could not be joined: what happened and what to do. */
-function joinError(code: 'not_found' | 'no_connection', logKey: string, ownKey: string, team: boolean): HopwireError {
+function joinError(
+    code: 'not_found' | 'no_connection',
+    logKey: string,
+    ownKey: string,
+    team: boolean,
+    relayProblem: string | null = null
+): HopwireError {
+    if (relayProblem !== null) {
+        return new HopwireError(
+            code === 'not_found'
+                ? `Nobody shares the log ${shortKey(logKey)} on the DHT, and the relay did not connect either: ${relayProblem}.`
+                : `The sharer of the log ${shortKey(logKey)} was found but no direct connection came about, and the relay did not connect either: ${relayProblem}.`
+        )
+    }
     if (code === 'not_found') {
         return new HopwireError(
             `Nobody is sharing the log ${shortKey(logKey)} right now; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml).`
@@ -232,7 +273,7 @@ function joinError(code: 'not_found' | 'no_connection', logKey: string, ownKey: 
     }
     return new HopwireError(
         team
-            ? `The sharer of the log ${shortKey(logKey)} was found but no connection came about: either no direct connection was possible (Hopwire has no relay), or it shares with another team than the one this machine is logged in to, or it runs with --allow, which then has to list this machine's key ${ownKey}.`
-            : `The sharer of the log ${shortKey(logKey)} was found but no connection came about: either no direct connection was possible (Hopwire has no relay), or it runs with --allow, which then has to list this machine's key ${ownKey}, or it shares with --team: then run this command with --team.`
+            ? `The sharer of the log ${shortKey(logKey)} was found but no connection came about: either no direct connection was possible (on the Team plan --relay goes through the relay of the edge then, when the sharer uses it too), or it shares with another team than the one this machine is logged in to, or it runs with --allow, which then has to list this machine's key ${ownKey}.`
+            : `The sharer of the log ${shortKey(logKey)} was found but no connection came about: either no direct connection was possible (on the Team plan --team --relay goes through the relay of the edge then), or it runs with --allow, which then has to list this machine's key ${ownKey}, or it shares with --team: then run this command with --team.`
     )
 }

@@ -10,11 +10,14 @@ import {
     encodeP2pPrefaceReply,
     type P2pErrorCode,
 } from '@hopwire/protocol'
+import { RECONNECT_BACKOFF_MS } from '@hopwire/protocol'
+import { HopwireError } from './errors.js'
 import { deriveKeyPair, type KeyPair } from './identity.js'
 import type { Interceptor } from './interceptor.js'
 import type { ExchangeLog } from './log.js'
 import { LineError, readLine, toNodeDuplex } from './p2p-stream.js'
 import { createProxyServer } from './proxy-server.js'
+import type { RelayAccess, RelayListenerEvent, RelayTokens } from './relay.js'
 import { unlessAborted } from './supervisor.js'
 
 export type { BootstrapNode }
@@ -47,6 +50,19 @@ const REQUEST_TIMEOUT_MS = 300_000
  */
 const MAX_STREAMS = 64
 const MAX_STREAMS_PER_PEER = 16
+
+/**
+ * --relay (spec phase 12, Team plan): what the relay of the edge is reached with. The relay module is loaded only
+ * when this is given.
+ */
+export interface RelaySetup {
+    access: RelayAccess
+    /** The relay tokens of this run, shared by all its sockets */
+    tokens: RelayTokens
+}
+
+/** Keeps a relayed replication from being taken for idle by the edge while the log has nothing new. */
+const RELAY_KEEPALIVE_MS = 30_000
 
 export interface P2pNetwork {
     /** Bootstrap nodes of the DHT to join; undefined is the public DHT. */
@@ -85,6 +101,10 @@ export interface SharingOptions extends P2pNetwork {
     timeouts?: Partial<StreamTimeouts>
     /** How many streams are held at once; the defaults unless a test lowers them */
     limits?: Partial<StreamLimits>
+    /** --relay: teammates without a direct connection reach this machine through the relay of the edge */
+    relay?: RelaySetup
+    /** What happens to the relay: its listen socket, the first relayed connection, a relay that is off for good */
+    onRelayEvent?: (event: RelayListenerEvent | { type: 'off'; problem: string }) => void
 }
 
 export interface StreamLimits {
@@ -104,6 +124,8 @@ export interface StreamTimeouts {
 export interface Sharing {
     /** The identity's public key as hex: what a teammate passes to `hopwire connect` */
     peerKey: string
+    /** With --relay: why its first listen socket could not be opened, null when it is open (or without --relay) */
+    relayProblem: string | null
     close(): Promise<void>
 }
 
@@ -255,9 +277,8 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
             void accept(stream)
         }
     )
-    // The identity key answers `hopwire connect`, and one DHT node cannot listen twice on the same key
-    const swarm = new Hyperswarm({ keyPair: deriveKeyPair(identity, 'replication'), dht, firewall: refuses })
-    swarm.on('connection', (connection) => {
+    /** A watcher's connection, direct or relayed: replicated once its key is let in */
+    const replicateTo = (connection: NoiseStream): void => {
         connection.on('error', () => {})
         if (refuses(connection.remotePublicKey)) {
             connection.destroy()
@@ -279,9 +300,16 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
             track(peer, connection)
             log.replicate(connection)
         })
-    })
+    }
+    // The identity key answers `hopwire connect`, and one DHT node cannot listen twice on the same key
+    const replicationKeyPair = deriveKeyPair(identity, 'replication')
+    const swarm = new Hyperswarm({ keyPair: replicationKeyPair, dht, firewall: refuses })
+    swarm.on('connection', replicateTo)
 
+    let relay: { close(): Promise<void> } | null = null
+    let relayProblem: string | null = null
     const close = async (): Promise<void> => {
+        await relay?.close()
         for (const socket of sockets) {
             socket.destroy()
         }
@@ -293,12 +321,57 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
     try {
         await unlessAborted(server.listen(identity), options.signal)
         await unlessAborted(swarm.join(log.discoveryKey, { server: true, client: false }).flushed(), options.signal)
+        if (options.relay !== undefined) {
+            // Loaded only here: without --relay nothing opens a relay socket
+            const { startRelayListener } = await import('./relay.js')
+            const listener = await startRelayListener({
+                ...options.relay,
+                topics: new Map([
+                    [
+                        identity.publicKey.toString('hex'),
+                        {
+                            keyPair: identity,
+                            // Who gets in is decided here, on the key of the Noise handshake, as on the DHT path
+                            onStream: (stream: NoiseStream) => {
+                                stream.on('error', () => {})
+                                const peer = stream.remotePublicKey.toString('hex')
+                                void (async () => {
+                                    if (
+                                        refuses(stream.remotePublicKey) ||
+                                        (admission !== null && !(await admission.admits(peer)))
+                                    ) {
+                                        stream.destroy()
+                                        return
+                                    }
+                                    await accept(stream)
+                                })()
+                            },
+                        },
+                    ],
+                    [
+                        log.discoveryKey.toString('hex'),
+                        {
+                            keyPair: replicationKeyPair,
+                            onStream: (stream: NoiseStream) => {
+                                keepAlive(stream)
+                                replicateTo(stream)
+                            },
+                        },
+                    ],
+                ]),
+                onEvent: options.onRelayEvent,
+                signal: options.signal,
+            })
+            relay = listener
+            relayProblem = listener.problem
+            void listener.ended.then((error) => options.onRelayEvent?.({ type: 'off', problem: error.message }))
+        }
     } catch (error) {
         await close().catch(() => {})
         throw error
     }
 
-    return { peerKey: identity.publicKey.toString('hex'), close }
+    return { peerKey: identity.publicKey.toString('hex'), relayProblem, close }
 }
 
 /** What the watchdog of a stream is told about it. */
@@ -361,12 +434,24 @@ export function selectService(
     return names.includes(requested) ? { name: requested } : { error: 'unknown_service' }
 }
 
-/** A stream to the peer could not be opened or was not accepted. `code` is a HyperDHT error code, a preface error code or `timeout`. */
+/**
+ * A stream to the peer could not be opened or was not accepted. `code` is a HyperDHT error code, a preface error
+ * code, `timeout`, or `relay` when neither the direct path nor the relay worked (`problem` then says why the relay
+ * did not).
+ */
 export class PeerConnectError extends Error {
-    constructor(readonly code: string) {
+    constructor(
+        readonly code: string,
+        readonly problem: string | null = null,
+        /** The relay refused because of a limit of the organisation (relayed bytes of the day, open pipes) */
+        readonly limit = false
+    ) {
         super(`No stream to the peer (${code})`)
     }
 }
+
+/** Answers of the sharer itself: the stream reached it, so another path would get the same answer. */
+const SHARER_ANSWERS: readonly string[] = ['unknown_service', 'service_required', 'bad_preface', 'busy']
 
 export interface PeerConnectorOptions extends P2pNetwork {
     identity: KeyPair
@@ -374,11 +459,15 @@ export interface PeerConnectorOptions extends P2pNetwork {
     peerKey: string
     /** null selects the sharer's only service */
     service: string | null
+    /** --relay: when no direct stream comes about, the relay of the edge is tried */
+    relay?: RelaySetup
 }
 
 export interface PeerConnector {
     /** Opens one stream to the peer, sends the preface and resolves once the peer accepted it. Rejects with PeerConnectError. */
     open(): Promise<Duplex>
+    /** Whether streams go through the relay: once a direct one failed and a relayed one worked */
+    relayed(): boolean
     close(): Promise<void>
 }
 
@@ -423,31 +512,91 @@ export async function probeNetwork(options: P2pNetwork): Promise<'open' | 'consi
     }
 }
 
-/** The connecting side of p2pConnect: every call of `open` is one HyperDHT stream to the peer key. */
+/**
+ * The connecting side of p2pConnect: every call of `open` is one stream to the peer key, end-to-end encrypted. Direct
+ * over HyperDHT first; with --relay, once that fails, through the relay of the edge, and from then on through the
+ * relay (each new direct attempt would cost seconds), back to direct only when the relay fails.
+ */
 export function createPeerConnector(options: PeerConnectorOptions): PeerConnector {
     const dht = new HyperDHT({ bootstrap: options.bootstrap })
     const peerKey = Buffer.from(options.peerKey, 'hex')
     const preface = encodeP2pPreface(options.service)
     const sockets = new Set<Duplex>()
+    let throughRelay = false
+
+    /** Sends the preface on a stream and waits for the sharer's answer. */
+    const offer = async (stream: NoiseStream): Promise<Duplex> => {
+        const socket = toNodeDuplex(stream)
+        sockets.add(socket)
+        socket.once('close', () => sockets.delete(socket))
+        try {
+            socket.write(preface)
+            const reply = decodeP2pPrefaceReply(await readLine(socket, P2P_PREFACE_MAX_BYTES, CONNECT_TIMEOUT_MS))
+            if ('error' in reply) {
+                throw new PeerConnectError(reply.error)
+            }
+            return socket
+        } catch (error) {
+            socket.destroy()
+            throw error instanceof PeerConnectError ? error : new PeerConnectError(failureCode(error))
+        }
+    }
+
+    const direct = (): Promise<Duplex> => offer(dht.connect(peerKey, { keyPair: options.identity }))
+
+    const relayed = async (relay: RelaySetup): Promise<Duplex> => {
+        const { dialRelay, isRelayLimit, relayProblem } = await import('./relay.js')
+        let stream: NoiseStream
+        try {
+            stream = await dialRelay({
+                ...relay,
+                target: options.peerKey,
+                keyPair: options.identity,
+                // Anyone of the organisation could listen on the key; only the machine with it is taken
+                remotePublicKey: peerKey,
+            })
+        } catch (error) {
+            throw new PeerConnectError('relay', relayProblem(error), isRelayLimit(error))
+        }
+        return offer(stream)
+    }
 
     return {
         async open(): Promise<Duplex> {
-            const socket = toNodeDuplex(dht.connect(peerKey, { keyPair: options.identity }))
-            sockets.add(socket)
-            socket.once('close', () => sockets.delete(socket))
-
-            try {
-                socket.write(preface)
-                const reply = decodeP2pPrefaceReply(await readLine(socket, P2P_PREFACE_MAX_BYTES, CONNECT_TIMEOUT_MS))
-                if ('error' in reply) {
-                    throw new PeerConnectError(reply.error)
+            const relay = options.relay
+            if (relay !== undefined && throughRelay) {
+                try {
+                    return await relayed(relay)
+                } catch (error) {
+                    if (error instanceof PeerConnectError && SHARER_ANSWERS.includes(error.code)) {
+                        throw error
+                    }
+                    // The relay failed: the direct path may work again. When it does not, the relay's reason is the one
+                    // that tells the user something (a limit, a teammate who stopped sharing)
+                    throughRelay = false
+                    try {
+                        return await direct()
+                    } catch {
+                        throw error
+                    }
                 }
-                return socket
+            }
+            try {
+                return await direct()
             } catch (error) {
-                socket.destroy()
-                throw error instanceof PeerConnectError ? error : new PeerConnectError(failureCode(error))
+                if (
+                    relay === undefined ||
+                    !(error instanceof PeerConnectError) ||
+                    SHARER_ANSWERS.includes(error.code)
+                ) {
+                    throw error
+                }
+                const socket = await relayed(relay)
+                throughRelay = true
+                return socket
             }
         },
+        relayed: () => throughRelay,
         async close(): Promise<void> {
             for (const socket of sockets) {
                 socket.destroy()
@@ -468,9 +617,16 @@ function failureCode(error: unknown): string {
     return 'bad_reply'
 }
 
-/** Nobody announces the log (`not_found`), or its sharer was found but no connection came about (`no_connection`). */
+/**
+ * Nobody announces the log (`not_found`), or its sharer was found but no connection came about (`no_connection`).
+ * With --relay, `relayProblem` says why the relay did not help either.
+ */
 export class JoinError extends Error {
-    constructor(readonly code: 'not_found' | 'no_connection') {
+    constructor(
+        readonly code: 'not_found' | 'no_connection',
+        readonly relayProblem: string | null = null,
+        readonly relayLimit = false
+    ) {
         super(`The log could not be joined (${code})`)
     }
 }
@@ -479,11 +635,20 @@ export interface JoinOptions extends P2pNetwork {
     identity: KeyPair
     /** The teammate's log, opened by key; only this one core is replicated */
     log: ExchangeLog
+    /** --relay: when no direct connection comes about, the relay of the edge is tried */
+    relay?: RelaySetup
+    /**
+     * The relayed connection was lost and could not be opened again (`limit`: because of a limit of the organisation);
+     * tried on with the backoff of the edge bridge
+     */
+    onRelayLost?: (problem: string, limit: boolean) => void
 }
 
 export interface JoinedLog {
     /** Whether a connection to a sharer is open right now */
     connected(): boolean
+    /** Whether the log came through the relay when it was joined */
+    relayed: boolean
     close(): Promise<void>
 }
 
@@ -492,6 +657,10 @@ export interface JoinedLog {
  * connects to whoever announces it and replicates it over every connection.
  * Resolves once a first connection is open; rejects with JoinError when there
  * is none after the lookup. Later the swarm reconnects by itself.
+ *
+ * With --relay a lookup without a connection is followed by a dial of the discovery key through the relay. The
+ * relayed connection is kept: when it is lost and no direct one is open, it is dialled again with a backoff, while
+ * the swarm goes on looking for a direct one.
  */
 export async function joinLog(options: JoinOptions): Promise<JoinedLog> {
     const swarm = new Hyperswarm({ keyPair: options.identity, bootstrap: options.bootstrap })
@@ -519,11 +688,109 @@ export async function joinLog(options: JoinOptions): Promise<JoinedLog> {
         clearTimeout(timer)
     }
 
-    if (swarm.connections.size === 0) {
-        const found = swarm.stats.connects.client.attempted > 0
+    if (swarm.connections.size > 0) {
+        return { connected: () => swarm.connections.size > 0, relayed: false, close: () => swarm.destroy() }
+    }
+    const found = swarm.stats.connects.client.attempted > 0
+    const relay = options.relay
+    if (relay === undefined) {
         await swarm.destroy()
         throw new JoinError(found ? 'no_connection' : 'not_found')
     }
 
-    return { connected: () => swarm.connections.size > 0, close: () => swarm.destroy() }
+    // Loaded only here: without --relay nothing opens a relay socket
+    const { dialRelay, isRelayLimit, relayProblem } = await import('./relay.js')
+    const target = options.log.discoveryKey.toString('hex')
+    const dial = async (): Promise<NoiseStream> => {
+        const stream = await dialRelay({
+            ...relay,
+            target,
+            keyPair: options.identity,
+            // Whoever answers on the discovery key: what it sends is checked against the log key by Hypercore, and
+            // only a machine that knows the log key can take part in its replication
+            remotePublicKey: null,
+            signal: options.signal,
+        })
+        stream.on('error', () => {})
+        keepAlive(stream)
+        options.log.replicate(stream)
+        return stream
+    }
+
+    let current: NoiseStream
+    try {
+        current = await dial()
+    } catch (error) {
+        await swarm.destroy()
+        if (error instanceof HopwireError) {
+            throw error
+        }
+        throw new JoinError(found ? 'no_connection' : 'not_found', relayProblem(error), isRelayLimit(error))
+    }
+
+    let closed = false
+    let retry: NodeJS.Timeout | undefined
+    let backoff: number = RECONNECT_BACKOFF_MS.initial
+    /** The problem of the relay that was said last; null while it works */
+    let said: string | null = null
+    const keep = (stream: NoiseStream): void => {
+        current = stream
+        stream.once('close', () => {
+            if (closed) {
+                return
+            }
+            const again = (): void => {
+                retry = setTimeout(
+                    () => {
+                        if (closed) {
+                            return
+                        }
+                        if (swarm.connections.size > 0) {
+                            // A direct connection came about meanwhile; the relay is tried again when it is lost
+                            backoff = RECONNECT_BACKOFF_MS.initial
+                            again()
+                            return
+                        }
+                        dial().then(
+                            (next) => {
+                                backoff = RECONNECT_BACKOFF_MS.initial
+                                said = null
+                                keep(next)
+                            },
+                            (error: unknown) => {
+                                // Said once per problem, not on every attempt of the backoff
+                                const problem = relayProblem(error)
+                                if (problem !== said) {
+                                    said = problem
+                                    options.onRelayLost?.(problem, isRelayLimit(error))
+                                }
+                                again()
+                            }
+                        )
+                    },
+                    backoff * (0.5 + Math.random() / 2)
+                )
+                backoff = Math.min(backoff * 2, RECONNECT_BACKOFF_MS.max)
+            }
+            again()
+        })
+    }
+    keep(current)
+
+    return {
+        connected: () => swarm.connections.size > 0 || !current.destroyed,
+        relayed: true,
+        close: async () => {
+            closed = true
+            clearTimeout(retry)
+            current.destroy()
+            await swarm.destroy()
+        },
+    }
+}
+
+/** An empty message now and then, so the edge does not close a relayed replication while the log has nothing new. */
+function keepAlive(stream: NoiseStream): void {
+    const secret = stream as NoiseStream & { setKeepAlive?: (ms: number) => void }
+    secret.setKeepAlive?.(RELAY_KEEPALIVE_MS)
 }

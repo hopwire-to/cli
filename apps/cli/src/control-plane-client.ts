@@ -28,6 +28,9 @@ const ACCOUNT_REFUSALS: readonly string[] = [
 /** 403 codes of the keys of a team whose sentence the control plane writes and the CLI prints as it is. */
 const TEAM_REFUSALS: readonly string[] = ['team_plan_required', 'organisation_suspended']
 
+/** 403 codes of a relay token whose sentence the control plane writes and the CLI prints as it is. */
+const RELAY_REFUSALS: readonly string[] = [...TEAM_REFUSALS, 'team_key_not_registered']
+
 /** Largest list of team keys that is read: about 15,000 keys. */
 const MAX_TEAM_ANSWER_BYTES = 1024 * 1024
 
@@ -60,6 +63,14 @@ export interface TeamKeyList {
     keys: string[]
 }
 
+/** A relay token, as POST /api/v1/relay-tokens answers (spec phase 12). */
+export interface RelayToken {
+    /** Sent to the edge with every relay socket; never printed */
+    token: string
+    /** Milliseconds it still counts, as the control plane said it, measured from when the answer arrived */
+    expiresInMs: number
+}
+
 /** Who an API token belongs to, as GET /api/v1/me answers. */
 export interface Account {
     email: string
@@ -89,6 +100,12 @@ export interface ControlPlaneClient {
      * plan. A refusal throws a HopwireError, something that may pass a TemporaryError.
      */
     teamKeys(peerKey: string, signal?: AbortSignal): Promise<TeamKeyList>
+    /**
+     * POST /api/v1/relay-tokens, what --relay asks: a short-lived token for the relay sockets of the edge, for the key
+     * this machine registered with teamKeys. Team plan only. A refusal throws a HopwireError, something that may
+     * pass a TemporaryError.
+     */
+    relayToken(peerKey: string, signal?: AbortSignal): Promise<RelayToken>
 }
 
 export interface ControlPlaneOptions {
@@ -220,6 +237,39 @@ export function createControlPlaneClient(options: ControlPlaneOptions): ControlP
                 organisation: { id: organisation.id, name: organisation.name },
                 keys: (json.keys as string[]).map((key) => key.toLowerCase()),
             }
+        },
+
+        async relayToken(peerKey, signal) {
+            const { status, json } = await request('POST', '/api/v1/relay-tokens', { peerKey }, signal)
+            const code = isRecord(json) && typeof json.error === 'string' ? json.error : null
+            if (status === 403 && code !== null && RELAY_REFUSALS.includes(code)) {
+                throw new HopwireError(
+                    `${controlPlaneMessage(json) ?? `The control plane at ${where} refused a relay token (403)`} (${code})`
+                )
+            }
+            if (status === 404) {
+                throw new HopwireError(
+                    `The control plane at ${where} offers no relay (404); run the command without --relay.`
+                )
+            }
+            if (status !== 200) {
+                throw failure(status, 'a relay token')
+            }
+            const expiresIn = isRecord(json) ? json.expiresIn : null
+            if (
+                !isRecord(json) ||
+                typeof json.token !== 'string' ||
+                !/^[\x21-\x7e]+$/.test(json.token) ||
+                json.token.length > MAX_TOKEN_LENGTH ||
+                typeof expiresIn !== 'number' ||
+                !Number.isInteger(expiresIn) ||
+                expiresIn < 1
+            ) {
+                throw malformed('a relay token')
+            }
+            // A duration and not a time of day, so the clock of this machine does not matter; never above the
+            // lifetime of a connect token, which the edge holds every token to
+            return { token: json.token, expiresInMs: Math.min(expiresIn, 300) * 1000 }
         },
     }
 }
