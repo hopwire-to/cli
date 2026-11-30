@@ -4,12 +4,12 @@
     "title": "Hopwire",
     "description": "Find, read and replay webhooks and HTTP requests captured by a local Hopwire tunnel.",
     "websiteUrl": "https://hopwire.to/docs/coding-agents",
-    "version": "0.1.6",
+    "version": "0.1.7",
     "packages": [
         {
             "registryType": "npm",
             "identifier": "hopwire",
-            "version": "0.1.6",
+            "version": "0.1.7",
             "transport": { "type": "stdio" },
             "packageArguments": [{ "type": "positional", "value": "mcp" }]
         }
