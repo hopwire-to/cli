@@ -138,6 +138,27 @@ Use `--allow` whenever you know in advance who should get in. Without it the pee
 
 `hopwire http 3000 --share --allow-agents` marks every exchange captured from now on for agents. A teammate who watches the log with `hopwire watch --agent` lets their coding agent read and replay those exchanges; what the agent reads goes to its model provider. The start output says so in an `Agents` line. Exchanges captured before, or after a start without the flag, stay closed to agents; a marked one stays readable to a teammate who copied it. It works with `--allow` and `--team` alike and is available on every plan. In `hopwire.yaml` it is `p2p.allowAgents: true`.
 
+### Share the log of your service too: `--share-logs`
+
+`--log <path>` follows a log file of your service, for example `storage/logs/laravel.log`, and shows its new entries next to the request they were written during ([CLI reference](./cli-reference.md#log-files)). On its own it keeps them on your machine: they are stored apart from the shared log and never announced or replicated, even with `--share`.
+
+```sh
+hopwire http 8000 --share --log storage/logs/laravel.log --share-logs
+```
+
+```text
+Logs         laravel  storage/logs/laravel.log
+Notice       Teammates who watch this log see new entries of laravel.log. Logs often hold secrets and other people's data.
+```
+
+With `--share-logs` the entries go into the shared log, and teammates who run `hopwire watch <log-key>` see them live next to your traffic, with no option on their side. Each step is its own choice because a log holds more than traffic: stack traces with argument values, SQL with data, other users' email addresses, secrets an app logs by mistake.
+
+- Only entries written while the tunnel runs are shared, never the file's earlier content.
+- A teammate's coding agent reads them only when you also start with `--allow-agents`.
+- A restart without `--share-logs` stops sharing new entries. Entries already shared stay with teammates who copied them, like traffic.
+- The edge and the control plane never see log entries, also when the same tunnel has a public URL. With `--relay` shared entries cross the edge only as end-to-end encrypted bytes, like the traffic.
+- In `hopwire.yaml` it is `p2p.shareLogs: true`, with the files under `logs:` of a service. It works on every plan, without an account.
+
 ## Share with your team only: `--team`
 
 On the Team plan the list can be your team itself. Nobody collects keys by hand, and the list follows the team: a new member gets in, and someone who left does not.
@@ -234,7 +255,7 @@ Traffic log  <new log key> (42 exchanges)
 ```
 
 - The peer key and the log key are both new. The old ones no longer lead anywhere.
-- The traffic history is kept: it is copied into the new log.
+- The traffic history is kept: it is copied into the new log, shared log entries included. Log entries that stayed on this machine (a run without `--share-logs`) are dropped with the old store.
 - A teammate who lists your peer key under `--allow` or `p2p.allow` needs the new one.
 - What somebody already copied from the old log stays with them. Change any credentials it held.
 - Your account, the API token and your public URLs are not affected.
@@ -312,6 +333,7 @@ Inspector    http://127.0.0.1:4040/<key>
 | `--replay-target <url>` | none | Local service that replays are sent to. Without it Replay is off. |
 | `--inspect <port>` | `4040` | Loopback port of the inspector; `0` picks a free one |
 | `--agent` | off | A coding agent on your machine may read the exchanges the teammate allowed for agents (`--allow-agents`), through `hopwire mcp`. See [Coding agents](./coding-agents.md#a-teammates-log) |
+| `--log <path>` | none | With `--replay-target` only: follow the log file of your own service, so the entries of your replays show next to them. They stay on your machine |
 
 How it behaves:
 
@@ -319,6 +341,8 @@ How it behaves:
 - The inspector shows a `Watching a shared log` badge. Entries from the teammate's log carry a `remote` tag.
 - Your own traffic log is shown next to the remote one. That is the log of your data directory: your replays, plus anything that directory captured earlier.
 - The teammate's log is read-only. Nothing you do is written to it.
+- When the teammate shares with `--share-logs`, the new entries of their log files arrive live too, linked to their requests and tagged `watching` in the inspector. A watcher on Hopwire 0.1.9 or older skips them and sees the traffic as before.
+- With `--log`, your own service's log is followed while you watch: a replay's entries are linked to the replay. They are written to your local data directory only.
 - Without `--replay-target` the startup line reads `Replay       off; start hopwire watch with --replay-target <url> to replay to a local service` and the inspector disables both replay buttons.
 - `--replay-target` must be an `http` URL on this machine without a path, for example `http://127.0.0.1:3000`.
 - `hopwire watch` always runs with its inspector; `--no-inspect` is not an option here.
@@ -432,7 +456,7 @@ Private mode is direct and encrypted, and it is still not invisible. Here is who
 
 **The nodes of the DHT.** Machines find each other through the public HyperDHT, a network run by its participants and not by us. Its nodes see IP addresses, public keys and discovery keys. That includes your peer key once you share. They never see content: no requests, no responses, no log entries. The log is announced under a discovery key that does not reveal the log key.
 
-**Teammates with the log key.** They see everything captured: every request and response in the log of that data directory, headers and bodies, credentials included, earlier runs included. They keep a copy.
+**Teammates with the log key.** They see everything captured: every request and response in the log of that data directory, headers and bodies, credentials included, earlier runs included. They keep a copy. With `--share-logs`, teammates also see new entries of the log files you name.
 
 **Anyone with the peer key.** Without `--allow`, they can send requests to your shared service through `hopwire connect`. Your service sees those requests like any others. The peer key is announced to the DHT, so do not treat it as a password.
 
@@ -561,6 +585,7 @@ hopwire connect <peer-key> --port 5000                 # teammate's service on h
 hopwire connect <peer-key> --port 5000 --service api   # one of several services
 hopwire watch <log-key>                                # follow a log, Replay off
 hopwire watch <log-key> --replay-target http://127.0.0.1:3000   # follow and replay locally
+hopwire http 8000 --share --log storage/logs/laravel.log --share-logs   # share the service's log entries too
 hopwire http 3000 --share --team --relay               # Team plan: your team only, relay when no direct connection
 hopwire connect <peer-key> --port 5000 --team --relay  # through the relay when no direct connection comes about
 ```

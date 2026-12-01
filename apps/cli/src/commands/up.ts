@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import path from 'node:path'
 import { LOCAL_ENTRY_DEFAULT_PORT, RANDOM_SUBDOMAIN_BYTES, randomSubdomain } from '@hopwire/protocol'
 import type { ServiceConfig, HopwireConfig } from '../config.js'
 import { HopwireError } from '../errors.js'
@@ -14,6 +15,8 @@ import {
     agentLine,
     agentOffLine,
     formatExchange,
+    formatLogNotice,
+    logLines,
     formatRelayEvent,
     formatTeamEvent,
     formatUsage,
@@ -109,6 +112,11 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
             listenPort: port > 65535 ? 0 : port,
             listenFallback: true,
             public: publicOptions(service, config, options),
+            // Relative to the folder of hopwire.yaml
+            logs: service.logs.map((log) => ({
+                name: log.name,
+                path: path.resolve(path.dirname(path.resolve(options.configFile)), log.path),
+            })),
         }
     })
 
@@ -131,6 +139,9 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
         inspectorFiles: options.inspectorFiles,
         agent: options.agent,
         captureWebSocketMessages: config.captureWebSocket,
+        shareLogs: config.shareLogs,
+        logRequestId: config.logRequestId,
+        onLogNotice: (name, line) => options.print(formatLogNotice(name, line, config.services.length)),
         signal: options.signal,
         listenOption: 'a free port',
         inspectOption: 'inspector.port in hopwire.yaml',
@@ -183,6 +194,14 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
         if (config.allowAgents) {
             options.print(AGENTS_ALLOWED_LINE)
         }
+    }
+    for (const line of logLines(
+        serving.logs,
+        serving.peerKey !== null && config.shareLogs,
+        path.dirname(path.resolve(options.configFile)),
+        config.services.length
+    )) {
+        options.print(line)
     }
     options.print(`Inspector    ${serving.inspectorUrl ?? ''}`)
     if (serving.agentSocket !== null) {

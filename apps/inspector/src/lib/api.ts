@@ -4,6 +4,7 @@ import type {
     ExchangeOrigin,
     ExchangeRecord,
     InspectorStatus,
+    LogEntriesPage,
     ReplayOverrides,
     WsMessagesPage,
 } from '@hopwire/protocol'
@@ -79,6 +80,25 @@ export async function fetchWsMessages(origin: ExchangeOrigin, exchangeId: string
         }
         after = last.seq
     }
+}
+
+/** Log entries (phase 15): the ones linked to an exchange, or the newest of every log. */
+export function fetchLogEntries(options: {
+    exchangeId?: string
+    origin?: ExchangeOrigin
+    limit?: number
+}): Promise<LogEntriesPage> {
+    const query = new URLSearchParams()
+    if (options.exchangeId !== undefined) {
+        query.set('exchangeId', options.exchangeId)
+    }
+    if (options.origin !== undefined) {
+        query.set('origin', options.origin)
+    }
+    if (options.limit !== undefined) {
+        query.set('limit', String(options.limit))
+    }
+    return request<LogEntriesPage>(`${API_BASE}log-entries?${query.toString()}`)
 }
 
 /**

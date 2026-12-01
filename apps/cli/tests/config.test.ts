@@ -64,15 +64,16 @@ services:
         // Keys are compared in lower case
         expect(config.allow).toEqual([KEY_A, KEY_B.toLowerCase()])
         expect(config.services.map((service) => ({ ...service, local: service.local.origin }))).toEqual([
-            { name: 'web', local: 'http://127.0.0.1:3000', public: false, subdomain: null, basicAuth: null },
+            { name: 'web', local: 'http://127.0.0.1:3000', public: false, subdomain: null, basicAuth: null, logs: [] },
             {
                 name: 'api',
                 local: 'http://localhost:8080',
                 public: true,
                 subdomain: 'my-api',
                 basicAuth: 'demo:se:cret',
+                logs: [],
             },
-            { name: 'hooks', local: 'http://[::1]:9000', public: true, subdomain: null, basicAuth: null },
+            { name: 'hooks', local: 'http://[::1]:9000', public: true, subdomain: null, basicAuth: null, logs: [] },
         ])
     })
 
@@ -96,6 +97,50 @@ services:
         expect(parseConfig(`${MINIMAL}\ncapture: {}\n`)).toMatchObject({ captureWebSocket: true })
         expect(() => parseConfig(`${MINIMAL}\ncapture: { websocket: 'no' }\n`)).toThrow(/capture\.websocket/)
         expect(() => parseConfig(`${MINIMAL}\ncapture: { bodies: false }\n`)).toThrow(/capture/)
+    })
+
+    it('reads the log files of a service, p2p.shareLogs and capture.logRequestId (phase 15)', () => {
+        const config = parseConfig(`
+version: 1
+capture:
+    logRequestId: true
+p2p:
+    share: true
+    shareLogs: true
+services:
+    api:
+        local: http://127.0.0.1:8000
+        logs:
+            - storage/logs/laravel.log
+            - path: storage/logs/laravel-*.log
+              name: daily
+            - /var/log/worker.log
+`)
+        expect(config).toMatchObject({ shareLogs: true, logRequestId: true })
+        expect(config.services[0]?.logs).toEqual([
+            { path: 'storage/logs/laravel.log', name: 'laravel' },
+            { path: 'storage/logs/laravel-*.log', name: 'daily' },
+            { path: '/var/log/worker.log', name: 'worker' },
+        ])
+        expect(parseConfig(MINIMAL)).toMatchObject({ shareLogs: false, logRequestId: false })
+    })
+
+    it('refuses log files it cannot follow and sharing them without p2p.share', () => {
+        const service = (logs: string): string =>
+            `version: 1\nservices:\n    api:\n        local: http://127.0.0.1:8000\n        logs: ${logs}\n`
+        expect(() => parseConfig(service('storage/logs/laravel.log'))).toThrow(/services\.api\.logs must be a list/)
+        expect(() => parseConfig(service('["logs/*/laravel.log"]'))).toThrow(
+            /services\.api\.logs\[0\] must be the path/
+        )
+        expect(() => parseConfig(service('[""]'))).toThrow(/services\.api\.logs\[0\] must be the path/)
+        expect(() => parseConfig(service('[a/laravel.log, b/laravel.log]'))).toThrow(/logs\[1\] is named laravel/)
+        expect(() => parseConfig(service('[{ path: a.log, file: b }]'))).toThrow(/logs\[0\]\.file is not a key/)
+        expect(() => parseConfig(`${service('[a.log]')}p2p: { shareLogs: true }\n`)).toThrow(
+            /p2p\.shareLogs needs p2p\.share/
+        )
+        expect(() => parseConfig(`${MINIMAL}\np2p: { share: true, shareLogs: true }\n`)).toThrow(
+            /needs a service with logs/
+        )
     })
 
     it("reads p2p.allowAgents, which marks the shared exchanges for teammates' agents", () => {
@@ -322,7 +367,7 @@ services:
             'hopwire.yaml: version must be 1, the only version of the format this tunnel reads.'
         )
         expect(refusal(`${MINIMAL}        ports: [1]\n`).message).toBe(
-            'hopwire.yaml: services.web.ports is not a key Hopwire knows; a service takes local, public, subdomain and auth.'
+            'hopwire.yaml: services.web.ports is not a key Hopwire knows; a service takes local, public, subdomain, auth and logs.'
         )
         expect(refusal(`${MINIMAL}        subdomain: My_App\n`).message).toContain(
             'services.web.subdomain must be 3 to 63 lowercase letters, digits or hyphens'

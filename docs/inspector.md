@@ -56,6 +56,7 @@ The inspector has one screen. A status bar on top, the request list on the left,
 | **Log key** | The key of the traffic log shown. In watch mode this is your teammate's log key. |
 | **Replay target** | Where replays go. See [Replay target rules](#replay-target-rules). |
 | **Live** / **Connecting** / **Reconnecting** / **Disconnected** | State of the live stream. On **Disconnected** the page shows "The connection to the tunnel is closed. Reload the page to connect again." |
+| **Logs N** / **Hide logs** | Opens and closes the [log pane](#the-log-pane). Shown once there are entries of a followed log file. |
 | **Light** / **Dark** | Switches the theme. Dark is the default; the choice is kept in this browser. |
 
 Until the first request arrives, the screen shows "No requests yet" and a `curl` line for the entry point that you can copy:
@@ -116,6 +117,8 @@ Below it, the **Request** and **Response** tabs each show:
 - **Body**, with its kind and size (`JSON, 1.2 kB`, `Text, 48 B`, `Binary, 3.4 kB`) and a **Copy body** button for JSON and text
 
 A body is shown as JSON when it is valid UTF-8, starts with `{` or `[` and parses; it is then indented for reading. Copy body copies the indented form. Any other valid UTF-8 is shown as text, unchanged. An empty body shows "No body."
+
+An exchange with linked entries of the service's log files has a third tab, **Logs N**. See [Application logs](#application-logs).
 
 ## Truncated and binary bodies
 
@@ -301,9 +304,39 @@ A handshake recorded by an older CLI has no messages: its replay opens the conne
 
 An upgrade request that the local service answers with anything other than 101 is an ordinary exchange with that status, and can be replayed like one.
 
+## Application logs
+
+A tunnel started with `--log <path>` (or `logs:` under a service in `hopwire.yaml`) follows that log file of the service and shows its new entries here, next to the traffic. Nothing written before the start is read. How files are followed and cut into entries: [CLI reference](./cli-reference.md#log-files).
+
+### The Logs tab
+
+An exchange that has entries linked to it gets a **Logs N** tab, N being the number of entries.
+
+- The entries are in the order they were written. Each one shows its level (**Error**, **Warning**, **Info** or **Debug**, when the entry names one), the name of its file and the time it was read.
+- Stack frames outside `vendor/` and `node_modules/` are emphasised, so the lines of your own code stand out.
+- An entry written while other requests were in flight is linked to them too, and says so: "also linked to 2 other requests". It may belong to any of them. With `--log-request-id` and a service that logs the id, the link is exact.
+- An entry longer than 16 KiB says `Truncated` with its full length.
+- A response with status 500 or above that has linked entries opens on this tab.
+
+### The log pane
+
+**Logs N** in the status bar opens a pane below the request list with every entry, live, newest at the bottom.
+
+- Filter by text, by file and by level.
+- Click an entry to open the request it is linked to.
+- Entries that are linked to no request, such as those of queue workers or the scheduler, are only here; they say "not linked to a request".
+- An entry read while several requests were in flight says "logged while 3 requests were in flight".
+- When a limit left entries out (200 entries per second, 10 MB per file and run), a note on top says how many.
+
+### In watch mode
+
+When the teammate shares with `--share-logs`, their entries show next to their traffic and carry a **watching** tag. Your own entries are those of `hopwire watch --replay-target <url> --log <path>`: the log of your own service, so the entries of your replays are linked to them. They stay on your machine.
+
+The inspector shows entries as written, unredacted. Only what a coding agent reads through `hopwire mcp` is redacted ([Coding agents](./coding-agents.md#log-entries)).
+
 ## API
 
-Everything the UI does goes through four routes under `/<key>/api`. They work with `--inspect` on any port, and they work when the UI files are missing.
+Everything the UI does goes through the routes under `/<key>/api` described below. They work with `--inspect` on any port, and they work when the UI files are missing.
 
 Every route starts with the inspector address from the start output, access key included. The examples keep it in a variable:
 
@@ -442,6 +475,60 @@ data: {"index":8,"origin":"own","exchange":{...}}
 ```
 
 The `data` line is one record, the same shape as an element of `/api/exchanges`. The stream does not send what is already in the log: load that with `/api/exchanges` after the stream is open. A client that falls more than 64 MB behind is disconnected.
+
+A tunnel that follows log files also sends a `log_entries` event for every batch of new entries: `{"origin": "own", "block": {...}}`, the same shape as an element of `blocks` in [GET /api/log-entries](#get-apilog-entries).
+
+### GET /api/log-entries
+
+The entries of the followed log files, oldest first. Either the entries linked to one exchange:
+
+```bash
+curl -s "$INSPECTOR/api/log-entries?exchangeId=$id"
+```
+
+or the newest entries of every log, filtered:
+
+| Parameter | Values | Default |
+| --- | --- | --- |
+| `since` | epoch milliseconds: only entries read at or after it | every entry |
+| `source` | the name of a file, for example `laravel` | every file |
+| `level` | `error`, `warning`, `info` or `debug` | every level |
+| `contains` | text the entry contains | |
+| `limit` | whole number, 1 to 1000 | 200 |
+| `origin` | `own` or `remote` | every log |
+
+```json
+{
+  "blocks": [
+    {
+      "origin": "own",
+      "block": {
+        "kind": "log_entries",
+        "serviceName": "default",
+        "source": "laravel",
+        "seq": 0,
+        "entries": [
+          {
+            "readAt": 1795000000123,
+            "text": "[2026-11-30 12:00:00] local.ERROR: Undefined array key \"amount\" ...",
+            "length": 2048,
+            "truncated": false,
+            "exchangeIds": ["0b9c1a52-6f0e-4c58-9a44-2f6f6f3f0d11"],
+            "ambiguous": false
+          }
+        ]
+      }
+    }
+  ],
+  "more": false
+}
+```
+
+- An entry is linked to the exchanges in `exchangeIds`; `ambiguous` is `true` when several were in flight.
+- `text` holds at most 16 KiB; `length` is the full length in bytes, and `truncated` says whether it was cut.
+- A block whose entries were partly left out by a limit has `omitted: {"entries": N, "bytes": N}`.
+- `more` is `true` when there were more entries than `limit`.
+- An unknown `exchangeId` is a 404 with `unknown_exchange`; a bad parameter is a 400 with `invalid_request`, for example "level must be debug, info, warning or error".
 
 ### POST /api/replay/:id
 

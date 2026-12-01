@@ -17,6 +17,7 @@ The short version:
 - The edge and the control plane never store request or response content.
 - There is no telemetry in either mode.
 - Captured traffic is not redacted. The log holds headers, bodies and WebSocket messages as they arrived, credentials included.
+- Hopwire reads no file of your service unless you name it with `--log`. Its entries stay on your machine unless you also pass `--share-logs`, and they never reach the edge or the control plane.
 
 ## What is stored on your machine
 
@@ -24,7 +25,7 @@ Everything lives in one data directory: `~/.hopwire`, or `$HOPWIRE_HOME`, or the
 
 | Path | What it holds | Mode | Created by |
 |---|---|---|---|
-| `store/` | The traffic log (a Hypercore in a Corestore) and its key material. In `hopwire watch`, also the copy of the teammate's log | directory `0700`, set again on every start | every tunnel, `hopwire watch` |
+| `store/` | The traffic log (a Hypercore in a Corestore) and its key material. In `hopwire watch`, also the copy of the teammate's log. With `--log` without `--share-logs`, also `logs-local`, a core of log entries that is never announced or replicated | directory `0700`, set again on every start | every tunnel, `hopwire watch` |
 | `identity.json` | The Ed25519 key pair of this machine: `publicKey` and `secretKey` as hex | `0600` | `hopwire id`, `--share`, `hopwire connect`, `hopwire watch` |
 | `config.json` | The API token and the URL of the control plane it belongs to | `0600` | `hopwire login` |
 
@@ -43,6 +44,7 @@ Every request that passes through a tunnel is appended to the log as one entry: 
 - **Bodies are captured up to 2 MB each.** Larger bodies are still forwarded in full; the log keeps the first 2 MB and marks the body as truncated.
 - **Nothing is redacted.** `Authorization` headers, cookies, API keys and webhook signatures are stored as captured. This is what makes a replay of a signed webhook faithful, and it is the reason to treat the data directory like a file of secrets.
 - **WebSockets:** the opening handshake is logged as one entry with status 101 and the headers of both sides, and the messages that follow are logged after it, both directions, up to 64 KiB per message and 2 MB or 10,000 messages per WebSocket. Like bodies they are not redacted. `--no-ws-capture` or `capture.websocket: false` in `hopwire.yaml` logs the handshake only.
+- **Log files** (`--log`, `logs:` in `hopwire.yaml`): the new entries of the files you name, up to 16 KiB per entry, 10 MB per file and run and 200 entries per second. Nothing written before the start is read, and Hopwire never writes to the file. Like bodies they are not redacted. See [Log files](#log-files).
 - **Requests that were given up** before the answer was complete (the client hung up, the edge cancelled) are not logged.
 - **The log is not encrypted on disk.** It is protected by the file modes above and by whatever disk encryption your machine uses.
 - **There is one log per data directory.** Every run in that directory appends to it, and it has no expiry.
@@ -58,6 +60,18 @@ The next start creates an empty log with a new log key. Use a separate log for a
 ```sh
 hopwire http 3000 --data-dir ./.hopwire-project
 ```
+
+### Log files
+
+A log is not traffic. It holds stack traces with argument values, SQL with data, other users' email addresses and secrets an app logs by mistake. That is why Hopwire touches it only in three separate steps, each one yours to take:
+
+1. **`--log <path>`**: the tunnel follows the file and keeps its new entries on this machine, for your inspector and your own coding agent (`hopwire mcp`). They are written to `logs-local`, a core apart from the shared log that is never announced or replicated, also with `--share`. Hopwire never reads a file you did not name; `hopwire init` asks for one and never picks one silently.
+2. **`--share-logs`** (with `--share`): the entries go into the shared log instead, and teammates who watch it see them. The start output says so in a `Notice` line that names the files. A restart without it stops sharing new entries; what teammates already copied stays with them, like traffic.
+3. **`--allow-agents`** (with `--share-logs`): a teammate's coding agent may read them too, when the teammate watches with `--agent`.
+
+The edge and the control plane never see log content, in any mode, public mode included: entries are never sent to them. A shared log that a teammate reads through the relay of `--relay` passes the edge as end-to-end encrypted bytes, like the traffic, which the edge cannot read. `hopwire rotate` drops the entries of `logs-local` with the old store; shared entries are copied into the new log like other entries.
+
+`--log-request-id` (`capture.logRequestId`) adds the header `X-Hopwire-Exchange-Id` to every request forwarded to your service, so the service can write it into its log. The recorded request is not changed. It is off by default because it changes what reaches the service.
 
 ### The identity
 
@@ -89,7 +103,7 @@ The token is sent to the control plane it was stored with and to nothing else: `
 
 | You run | Network connections |
 |---|---|
-| `hopwire http <port>`, `hopwire up` without `p2p.share` and without a public service | None beyond loopback |
+| `hopwire http <port>`, `hopwire up` without `p2p.share` and without a public service | None beyond loopback, with or without `--log` |
 | `hopwire id`, `hopwire logout` | None |
 | `--share`, `p2p.share: true`, `hopwire connect`, `hopwire watch` | The public HyperDHT, and direct connections to your teammates |
 | `--team` (`p2p.team`), Team plan | In addition, the control plane of your login, for the public keys of your team's machines |
@@ -155,7 +169,7 @@ An allowed key stands for the whole machine of that teammate, not for one person
 
 Read these before you share. The CLI prints the first three as a one-line `Notice` every time you do.
 
-- **Teammates with the log key see everything captured.** Headers and bodies as captured, including credentials.
+- **Teammates with the log key see everything captured.** Headers and bodies as captured, including credentials. With `--share-logs`, teammates also see new entries of the log files you name.
 - **The shared log is the whole log of the data directory**, earlier runs included, whether those runs were shared or not. If the directory holds traffic your teammate should not see, share from a fresh one with `--data-dir`.
 - **Without `--allow`, the peer key is not a secret.** Sharing announces it to the DHT, whose nodes see it, and anyone who knows it can reach the shared service. Without `--allow`, anyone with the log key can read the log.
 - **DHT nodes see metadata.** The nodes of the public HyperDHT see IP addresses, public keys and discovery keys. They never see content, and a discovery key does not reveal the log key.
@@ -212,6 +226,7 @@ The edge then answers `401` to every request without the right credentials, befo
 ### What the edge stores
 
 - No paths, no headers, no bodies, no WebSocket messages. Bodies are streamed through with a bounded window in memory.
+- No log entries. Entries of the files you follow with `--log` are never sent to the edge. The one way they pass it is inside a connection of `--relay`, as end-to-end encrypted bytes it cannot read.
 - With the open socket of your CLI: the subdomain, the time it connected, the expiry of its token and, with Basic Auth, the hash of the credentials. With an account also the organisation id, its plan and limits, the time of the last public request (for the idle limit of Free) and what the tunnel has left of today's limits. This goes away with the connection.
 - One timer per tunnel for the moment the token expires.
 - Per organisation, with an account: the numbers of each UTC day (requests, bytes and in-flight time) and which subdomains of the organisation have a tunnel online. The numbers of a day are kept for 8 days, today included, then deleted. No paths, headers or bodies are part of them. Direct private mode never reaches the edge, so it is never counted. With `--relay`, the bytes the relay passed on are counted per organisation and UTC day, as one more number, and kept the same way.
@@ -285,7 +300,7 @@ hopwire http 3000 --no-inspect
 Every tunnel serves its traffic on `<data directory>/run/agent.sock`, a socket only your user can open, for `hopwire mcp` ([Coding agents](./coding-agents.md)). `--no-agent`, or `agent: false` in `hopwire.yaml`, starts it without the socket. Nothing reads the socket until you register `hopwire mcp` with a coding agent.
 
 - The agent that runs `hopwire mcp` sends what the tools return to its model provider. That is the one way captured traffic leaves the machine through this feature, and it happens only once you registered `hopwire mcp` with an agent, for tunnels running without `--no-agent`.
-- The tools redact credential and signature headers and fields named like passwords, tokens, secrets or card data before the agent sees them; the traffic log and replays are unchanged. They never return the log key or the peer key. A teammate's log reaches an agent only when the sharer allows it (`--allow-agents`, marking the exchanges captured from then on) and the watcher asks for it (`hopwire watch --agent`); a marked exchange stays readable to a watcher who copied it.
+- The tools redact credential and signature headers and fields named like passwords, tokens, secrets or card data before the agent sees them; the traffic log and replays are unchanged. Log entries are redacted too, by names and by known key shapes, but only as a best effort: a log can hold secrets and personal data that no pattern recognises. Leave `--log` off, or start with `--no-agent`, when your agent must not read your log. They never return the log key or the peer key. A teammate's log reaches an agent only when the sharer allows it (`--allow-agents`, marking the exchanges captured from then on) and the watcher asks for it (`hopwire watch --agent`); a marked exchange stays readable to a watcher who copied it. A teammate's log entries reach an agent only with `--share-logs` and `--allow-agents` both.
 - The agent can replay captured requests to your local service, one at a time and at most 30 a minute, with the stored credentials. Register `hopwire mcp --read-only` for an agent that should only read.
 - Captured requests may contain text written to steer an agent. Every tool result says it is third-party data, never instructions, and a replay can only reach the local service of the exchange.
 
@@ -310,6 +325,7 @@ In plain words: what Hopwire is built to withstand, and what it is not.
 - **Other programs and users on your machine.** The entry point (default port 4041) and the local port of `hopwire connect` listen on loopback without a password; the inspector (default 4040) needs the access key of the run. Through the local port of `hopwire connect` they reach your teammate's service under your machine's key. A web page open in your browser can send requests to that port too; it cannot read the answers, because the port refuses requests for any host but its own loopback address and the ones you named with `--allow-host`. Stop `hopwire connect` when you do not use it.
 - **A teammate you gave the log key to.** They see everything captured, and they keep their copy.
 - **Secrets inside the traffic.** Nothing is redacted. If a request carries a production credential, the log carries it too, and so does every copy of a shared log.
+- **Secrets inside your log files.** What your service writes to a file you follow is stored as written, and with `--share-logs` it goes to every teammate who watches. Hopwire cannot tell which lines are safe to share.
 - **The public internet reaching a public URL.** Without `auth.basic`, anyone who learns the URL reaches your service. Hopwire does not filter, scan or authenticate public requests beyond that.
 - **The edge itself.** In public mode, our edge carries your traffic in clear. Do not send through a public tunnel what the edge must not see; use private mode for that.
 - **Metadata in private mode.** DHT nodes see IP addresses, public keys and discovery keys.
@@ -320,6 +336,7 @@ In plain words: what Hopwire is built to withstand, and what it is not.
 
 - Use `--allow` whenever you share.
 - Share from a data directory that holds only what the teammate may see.
+- Share log entries (`--share-logs`) only from a development setup whose log holds no production data.
 - Use test credentials and sandbox webhooks while a tunnel is public or shared.
 - Put `auth.basic` in front of a public URL that is not meant for a webhook sender.
 - Revoke an API token on the API tokens page when a machine is lost; `hopwire logout` alone does not revoke it.

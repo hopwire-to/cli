@@ -1,6 +1,7 @@
 import { isBase64, type CapturedExchange } from './exchange.js'
 import { ProtocolError } from './frames.js'
 import { isHeaderList, type HeaderList } from './headers.js'
+import type { CapturedLogEntries } from './log-entries.js'
 import { WS_MESSAGE_MAX_BYTES } from './websocket.js'
 import { WS_SESSION_CAPTURE_LIMIT_MESSAGES, base64DecodedLength, type CapturedWsMessages } from './ws-messages.js'
 
@@ -27,6 +28,25 @@ export interface WsMessagesRecord {
 export interface WsMessagesPage {
     blocks: CapturedWsMessages[]
     /** True when more blocks follow; ask again with after set to the seq of the last one */
+    more: boolean
+}
+
+/**
+ * A block of log entries as the event stream hands it out (event `log_entries`) and `GET /api/log-entries` answers
+ * it (phase 15). It has no index: the entries of a log that is not shared live in a core of their own.
+ */
+export interface LogEntriesRecord {
+    origin: ExchangeOrigin
+    block: CapturedLogEntries
+}
+
+/**
+ * Answer of `GET /api/log-entries`, oldest first. With `exchangeId` each block holds only the entries linked to that
+ * exchange; otherwise the newest entries up to `limit`, filtered by `since`, `source` and `contains`.
+ */
+export interface LogEntriesPage {
+    blocks: LogEntriesRecord[]
+    /** True when older entries matched than this answer holds */
     more: boolean
 }
 

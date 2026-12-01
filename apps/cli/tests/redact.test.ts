@@ -4,6 +4,7 @@ import {
     isRedactedHeader,
     redactHeaders,
     redactJson,
+    redactLogText,
     redactPath,
     redactUrlEncoded,
     redacted,
@@ -89,5 +90,43 @@ describe('redaction for agents', () => {
         // The key stays a key and does not become the prototype
         expect(Object.getPrototypeOf(output)).toBe(Object.prototype)
         expect(JSON.stringify(output)).toContain('"__proto__":{"x":1}')
+    })
+})
+
+describe('redactLogText (phase 15)', () => {
+    it('redacts key=value, key: value, JSON keys, auth schemes and known key shapes', () => {
+        const shown = redactLogText(
+            [
+                'login password=hunter2 user=ann',
+                'token: "abc def" next',
+                'Authorization: Bearer abcdefghijklmnop',
+                'Basic dXNlcjpwYXNzd29yZA==',
+                '{"api_key":"k-123","amount":5}',
+                'keys sk_live_abcdef123456 ghp_abcdefghijklmnopqrstuvwxyz AKIAABCDEFGHIJKLMNOP',
+                'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlX2hlcmU',
+            ].join('\n')
+        )
+        for (const secret of [
+            'hunter2',
+            'abc def',
+            'abcdefghijklmnop',
+            'dXNlcjpwYXNzd29yZA',
+            'k-123',
+            'sk_live_',
+            'ghp_',
+            'AKIA',
+            'eyJhbG',
+        ]) {
+            expect(shown).not.toContain(secret)
+        }
+        expect(shown).toContain('password=[redacted, 7 chars] user=ann')
+        expect(shown).toContain('token: "[redacted, 7 chars]" next')
+        expect(shown).toContain('Authorization: Bearer [redacted, 16 chars]')
+        expect(shown).toContain('"amount":5')
+    })
+
+    it('leaves ordinary text alone', () => {
+        const text = '[2026-11-30 12:00:00] local.INFO: order 42 shipped to Berlin {"items":3}'
+        expect(redactLogText(text)).toBe(text)
     })
 })

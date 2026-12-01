@@ -11,6 +11,9 @@ import {
     type ExchangeRecord,
     type HeaderList,
     type InspectorStatus,
+    type LogEntriesPage,
+    type LogEntriesRecord,
+    type LogLevel,
     type ReplayOverrides,
     type WsMessagesPage,
     type WsMessagesRecord,
@@ -18,7 +21,7 @@ import {
 import { isRedactedHeader } from './agent/redact.js'
 import { summarize, type ExchangeSummary } from './agent/summary.js'
 import type { Interceptor } from './interceptor.js'
-import { InvalidBlockError, type ExchangeLog } from './log.js'
+import { InvalidBlockError, type ExchangeLog, type LogEntriesQuery, type LogEntriesSlice } from './log.js'
 import { WsReplays, recordedInMessages, type WsReplayTimings } from './ws-replay.js'
 
 /**
@@ -30,8 +33,82 @@ import { WsReplays, recordedInMessages, type WsReplayTimings } from './ws-replay
 /** What the API reads of a log: the whole ExchangeLog, or a view of it (`agentsOnly`). */
 export type ReadableLog = Pick<
     ExchangeLog,
-    'length' | 'get' | 'find' | 'subscribe' | 'wsMessages' | 'subscribeWsMessages'
+    | 'length'
+    | 'get'
+    | 'find'
+    | 'subscribe'
+    | 'wsMessages'
+    | 'subscribeWsMessages'
+    | 'logEntries'
+    | 'subscribeLogEntries'
 >
+
+/**
+ * This machine's own log together with its core of log entries that are not shared (phase 15): everything is read
+ * from the log, and log entries from both, merged by time.
+ */
+export function withLocalLogs(log: ReadableLog, local: ReadableLog | null): ReadableLog {
+    if (local === null) {
+        return log
+    }
+    return {
+        get length() {
+            return log.length
+        },
+        get: (index, options) => log.get(index, options),
+        find: (id) => log.find(id),
+        subscribe: (listener) => log.subscribe(listener),
+        wsMessages: (exchangeId, handshakeIndex, afterSeq) => log.wsMessages(exchangeId, handshakeIndex, afterSeq),
+        subscribeWsMessages: (listener) => log.subscribeWsMessages(listener),
+        async logEntries(query) {
+            const [shared, unshared] = await Promise.all([log.logEntries(query), local.logEntries(query)])
+            return mergeLogSlices([shared, unshared], query.limit)
+        },
+        subscribeLogEntries(listener) {
+            const endShared = log.subscribeLogEntries(listener)
+            const endLocal = local.subscribeLogEntries(listener)
+            return () => {
+                endShared()
+                endLocal()
+            }
+        },
+    }
+}
+
+/** Several answers of `logEntries` as one: blocks by the time of their first entry, the newest `limit` entries kept. */
+export function mergeLogSlices(slices: LogEntriesSlice[], limit: number): LogEntriesSlice {
+    const merged = newestRecords(
+        slices.flatMap((slice) => slice.blocks.map((block): LogEntriesRecord => ({ origin: 'own', block }))),
+        limit
+    )
+    return {
+        blocks: merged.records.map((record) => record.block),
+        more: merged.more || slices.some((slice) => slice.more),
+    }
+}
+
+/** Records of log entries sorted by the time of their first entry, cut to the newest `limit` entries. */
+function newestRecords(records: LogEntriesRecord[], limit: number): { records: LogEntriesRecord[]; more: boolean } {
+    const sorted = [...records].sort((a, b) => (a.block.entries[0]?.readAt ?? 0) - (b.block.entries[0]?.readAt ?? 0))
+    let more = false
+    let count = sorted.reduce((sum, record) => sum + record.block.entries.length, 0)
+    while (count > limit && sorted.length > 0) {
+        const oldest = sorted[0]
+        if (oldest === undefined) {
+            break
+        }
+        const over = count - limit
+        if (oldest.block.entries.length <= over) {
+            sorted.shift()
+            count -= oldest.block.entries.length
+        } else {
+            sorted[0] = { ...oldest, block: { ...oldest.block, entries: oldest.block.entries.slice(over) } }
+            count = limit
+        }
+        more = true
+    }
+    return { records: sorted, more }
+}
 
 /** A log the inspector shows. `own` is written by this CLI, `remote` is replicated from a teammate. */
 export interface LogSource {
@@ -84,6 +161,17 @@ export function agentsOnly(log: ReadableLog): ReadableLog {
                 return { blocks: [], more: false }
             }
             return log.wsMessages(exchangeId, handshakeIndex, afterSeq)
+        },
+        async logEntries(query) {
+            const slice = await log.logEntries(query)
+            return { blocks: slice.blocks.filter((block) => block.agents === true), more: slice.more }
+        },
+        subscribeLogEntries(listener) {
+            return log.subscribeLogEntries((block) => {
+                if (block.agents === true) {
+                    listener(block)
+                }
+            })
         },
         subscribeWsMessages(listener) {
             const endExchanges = log.subscribe((_index, exchange) => {
@@ -215,6 +303,10 @@ export function createInspectorApi(options: InspectorApiOptions): InspectorApi {
             const record: WsMessagesRecord = { index, origin, block }
             broadcast(`event: ws_messages\ndata: ${JSON.stringify(record)}\n\n`)
         }),
+        log.subscribeLogEntries((block) => {
+            const record: LogEntriesRecord = { origin, block }
+            broadcast(`event: log_entries\ndata: ${JSON.stringify(record)}\n\n`)
+        }),
     ])
     const heartbeat = setInterval(
         () => broadcast(': heartbeat\n\n'),
@@ -253,6 +345,9 @@ export function createInspectorApi(options: InspectorApiOptions): InspectorApi {
             } else if (first === 'ws-messages' && second !== undefined && second !== '' && more.length === 0) {
                 only(method, 'GET')
                 sendJson(res, 200, await wsMessagesOf(options.sources, second, params))
+            } else if (route.length === 1 && first === 'log-entries') {
+                only(method, 'GET')
+                sendJson(res, 200, await logEntriesOf(options.sources, params))
             } else if (first === 'replay' && second !== undefined && second !== '' && more.length === 0) {
                 only(method, 'POST')
                 sendJson(res, 200, await replay(options, replays, second, req, params))
@@ -823,6 +918,74 @@ async function wsMessagesOf(sources: LogSource[], id: string, query: URLSearchPa
         }
     }
     throw new ApiError(404, 'not_found', 'No WebSocket handshake with this id is in the log')
+}
+
+const LOG_ENTRIES_DEFAULT_LIMIT = 200
+const LOG_ENTRIES_MAX_LIMIT = 1000
+/** Entries linked to one exchange one answer holds at most */
+const LOG_ENTRIES_PER_EXCHANGE_LIMIT = 2000
+const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warning', 'error']
+
+/**
+ * `GET /api/log-entries` (phase 15): with `exchangeId` the entries linked to that exchange, from the log that holds
+ * it; otherwise the newest entries of every log (or the one `origin` names), filtered by `since`, `source`, `level`
+ * and `contains`, up to `limit`. Oldest first.
+ */
+async function logEntriesOf(sources: LogSource[], query: URLSearchParams): Promise<LogEntriesPage> {
+    const origin = originParameter(query)
+    const text = (name: string, max: number): string | undefined => {
+        const value = query.get(name)
+        if (value === null) {
+            return undefined
+        }
+        if (value === '' || value.length > max) {
+            throw new ApiError(400, 'invalid_request', `${name} must be between 1 and ${max} characters`)
+        }
+        return value
+    }
+    const exchangeId = text('exchangeId', 128)
+    const level = text('level', 16)
+    if (level !== undefined && !LOG_LEVELS.some((known) => known === level)) {
+        throw new ApiError(400, 'invalid_request', 'level must be debug, info, warning or error')
+    }
+
+    if (exchangeId !== undefined) {
+        for (const source of sources) {
+            if (origin !== undefined && source.origin !== origin) {
+                continue
+            }
+            const found = await source.log.find(exchangeId)
+            if (found !== null) {
+                const slice = await source.log.logEntries({
+                    exchange: found.exchange,
+                    limit: LOG_ENTRIES_PER_EXCHANGE_LIMIT,
+                })
+                return { blocks: slice.blocks.map((block) => ({ origin: source.origin, block })), more: slice.more }
+            }
+        }
+        throw new ApiError(404, 'unknown_exchange', 'No exchange with this id is in the log')
+    }
+
+    const filter: LogEntriesQuery = {
+        limit: integerParameter(query, 'limit', 1, LOG_ENTRIES_MAX_LIMIT) ?? LOG_ENTRIES_DEFAULT_LIMIT,
+        since: integerParameter(query, 'since', 0, Number.MAX_SAFE_INTEGER),
+        source: text('source', 255),
+        level: level as LogLevel | undefined,
+        contains: text('contains', 1024),
+    }
+    const records: LogEntriesRecord[] = []
+    let more = false
+    for (const source of sources) {
+        if (origin !== undefined && source.origin !== origin) {
+            continue
+        }
+        const slice = await source.log.logEntries(filter)
+        more ||= slice.more
+        records.push(...slice.blocks.map((block) => ({ origin: source.origin, block })))
+    }
+    // The newest `limit` entries of all logs together
+    const merged = newestRecords(records, filter.limit)
+    return { blocks: merged.records, more: more || merged.more }
 }
 
 /** The body of a replay is known in full, so Content-Length is set to what is really sent. */

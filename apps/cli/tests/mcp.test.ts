@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { appendFile, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
@@ -140,8 +140,9 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
     let tunnel: RunningTunnel | null
     let client: TestClient
 
-    async function startTunnel(): Promise<RunningTunnel> {
+    async function startTunnel(logs: Array<{ path: string; name: string }> = []): Promise<RunningTunnel> {
         tunnel = await startHttpTunnel({
+            logs,
             port,
             listenPort: 0,
             inspectPort: 0,
@@ -210,7 +211,7 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
         await rm(dir, { recursive: true, force: true })
     })
 
-    it('lists six tools, five with --read-only, and marks replay destructive', async () => {
+    it('lists seven tools, six with --read-only, and marks replay destructive', async () => {
         const tools = ((await client.request('tools/list')).result as { tools: Array<Record<string, unknown>> }).tools
         expect(tools.map((tool) => tool.name)).toEqual([
             'hopwire_status',
@@ -218,9 +219,10 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
             'hopwire_get_exchange',
             'hopwire_wait_for_exchange',
             'hopwire_get_ws_messages',
+            'hopwire_get_logs',
             'hopwire_replay',
         ])
-        expect(tools[5]?.annotations).toMatchObject({ destructiveHint: true, readOnlyHint: false })
+        expect(tools[6]?.annotations).toMatchObject({ destructiveHint: true, readOnlyHint: false })
         for (const tool of tools) {
             expect(tool.description).toContain(NOTE)
             expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false })
@@ -229,7 +231,7 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
         const readOnly = new TestClient(dir, true)
         const listed = ((await readOnly.request('tools/list')).result as { tools: Array<{ name: string }> }).tools
         expect(listed.map((tool) => tool.name)).not.toContain('hopwire_replay')
-        expect(listed).toHaveLength(5)
+        expect(listed).toHaveLength(6)
         const refused = await readOnly.request('tools/call', { name: 'hopwire_replay', arguments: { id: 'x' } })
         expect(refused.error).toMatchObject({ code: -32602 })
         await readOnly.mcp.close()
@@ -562,6 +564,63 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
             'invalid_edit'
         )
         wss.close()
+    })
+
+    it('shows the log entries of an exchange redacted, and names their first error in hopwire_get_exchange', async () => {
+        const logFile = path.join(dir, 'laravel.log')
+        await writeFile(logFile, '[2026-11-30 11:00:00] local.INFO: before the start\n')
+        const running = await startTunnel([{ path: logFile, name: 'laravel' }])
+        service.hold()
+        const pending = fetch(`${running.url}/slow`).then((response) => response.text())
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        await appendFile(
+            logFile,
+            [
+                '[2026-11-30 12:00:00] local.INFO: login attempt password=hunter2 token: abc123def456',
+                '[2026-11-30 12:00:01] local.INFO: calling Stripe with Authorization: Bearer sk_test_EXAMPLE and {"api_key":"sk_test_EXAMPLE"}',
+                '[2026-11-30 12:00:02] local.ERROR: Undefined index: amount {"exception":"[object] (ErrorException(code: 0): Undefined index: amount at /app/app/Http/Controllers/StripeController.php:42)',
+                '[stacktrace]',
+                '#0 /app/vendor/laravel/framework/src/Illuminate/Foundation/Bootstrap/HandleExceptions.php(255): handleError()',
+                '#1 /app/app/Http/Controllers/StripeController.php(42): HandleExceptions->handleError()',
+                '"}',
+                '',
+            ].join('\n')
+        )
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        service.release()
+        await pending
+        await waitLogged(1)
+        const listed = (await client.call('hopwire_list_exchanges', { limit: 1 })).data.exchanges as Array<{
+            id: string
+        }>
+        const id = listed[0]?.id ?? ''
+
+        const exchange = (await client.call('hopwire_get_exchange', { id })).data
+        expect(exchange.logs).toMatchObject({
+            count: 3,
+            ambiguous: false,
+            firstError: {
+                source: 'laravel',
+                firstLine: expect.stringContaining('local.ERROR: Undefined index: amount'),
+            },
+        })
+
+        const { data } = await client.call('hopwire_get_logs', { exchangeId: id })
+        const entries = data.entries as Array<{ text: string; level: string | null; source: string }>
+        expect(entries.map((entry) => entry.level)).toEqual(['info', 'info', 'error'])
+        const shown = entries.map((entry) => entry.text).join('\n')
+        expect(shown).not.toContain('hunter2')
+        expect(shown).not.toContain('abc123def456')
+        expect(shown).not.toContain('sk_test_EXAMPLE')
+        expect(shown).toContain('password=[redacted, 7 chars]')
+        expect(shown).toContain('Bearer [redacted')
+        expect(shown).not.toContain('before the start')
+
+        // contains matches the redacted text only
+        expect((await client.call('hopwire_get_logs', { contains: 'hunter2' })).data.entries).toEqual([])
+        expect((await client.call('hopwire_get_logs', { contains: 'password=' })).data.entries).toHaveLength(1)
+        expect((await client.call('hopwire_get_logs', { level: 'error' })).data.entries).toHaveLength(1)
+        expect((await client.call('hopwire_get_logs', { source: 'other' })).data.entries).toEqual([])
     })
 
     it('opens no TCP connection, writes only JSON-RPC to stdout and creates no file', async () => {

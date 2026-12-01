@@ -9,9 +9,11 @@ import {
     type ReplayOverrides,
 } from '@hopwire/protocol'
 import { ApiError } from '../lib/api'
+import type { LogItem } from '../lib/log-entries'
 import { formatDuration, formatTime, sourceLabel } from '../lib/format'
 import { replayActions, replayTargetFor } from '../lib/replay'
 import { timeline } from '../lib/ws-messages'
+import LogEntryList from './LogEntryList.vue'
 import MessageView from './MessageView.vue'
 import MethodBadge from './MethodBadge.vue'
 import ReplayEditor from './ReplayEditor.vue'
@@ -30,17 +32,21 @@ interface Props {
     wsBlocks?: CapturedWsMessages[] | null
     /** Why the messages could not be loaded */
     wsFailure?: string | null
+    /** Entries of the service's log files linked to this exchange (phase 15) */
+    logs?: LogItem[]
 }
 
-const props = withDefaults(defineProps<Props>(), { wsBlocks: null, wsFailure: null })
+const props = withDefaults(defineProps<Props>(), { wsBlocks: null, wsFailure: null, logs: () => [] })
 
 const emit = defineEmits<{
     select: [id: string]
     /** The detail shows a WebSocket whose messages are to be loaded */
     'load-messages': [record: ExchangeRecord]
+    /** The detail shows an exchange whose log entries are to be loaded */
+    'load-logs': [record: ExchangeRecord]
 }>()
 
-type Tab = 'request' | 'response' | 'messages'
+type Tab = 'request' | 'response' | 'messages' | 'logs'
 
 const tab = ref<Tab>('request')
 const editing = ref(false)
@@ -49,7 +55,23 @@ const error = ref<string | null>(null)
 
 const exchange = computed(() => props.record.exchange)
 const websocket = computed(() => isWebSocketHandshake(exchange.value))
-const tabs = computed<Tab[]>(() => (websocket.value ? ['request', 'response', 'messages'] : ['request', 'response']))
+const tabs = computed<Tab[]>(() => [
+    'request',
+    'response',
+    ...(websocket.value ? (['messages'] as const) : []),
+    ...(props.logs.length > 0 ? (['logs'] as const) : []),
+])
+/** True once the user picked a tab for this exchange: entries that arrive later do not take it away */
+const tabChosen = ref(false)
+
+function tabLabel(name: Tab): string {
+    return name === 'logs' ? `Logs ${props.logs.length}` : name
+}
+
+function choose(name: Tab): void {
+    tab.value = name
+    tabChosen.value = true
+}
 const messages = computed(() => timeline(props.wsBlocks ?? []).messages)
 const target = computed(() => replayTargetFor(props.status, exchange.value))
 /** Why Replay and why Edit & Replay cannot be used, each null when it can */
@@ -69,11 +91,26 @@ watch(
     () => {
         editing.value = false
         error.value = null
+        tabChosen.value = false
         if (!tabs.value.includes(tab.value)) {
             tab.value = 'request'
         }
         if (websocket.value) {
             emit('load-messages', props.record)
+        }
+        emit('load-logs', props.record)
+    },
+    { immediate: true }
+)
+
+// A server error with linked entries opens on them: the log usually says why
+watch(
+    () => [exchange.value.id, props.logs.length > 0] as const,
+    ([, hasLogs]) => {
+        if (hasLogs && !tabChosen.value && exchange.value.response.status >= 500) {
+            tab.value = 'logs'
+        } else if (!hasLogs && tab.value === 'logs') {
+            tab.value = 'request'
         }
     },
     { immediate: true }
@@ -205,9 +242,9 @@ function startEditing(): void {
                     aria-controls="message-panel"
                     class="-mb-px cursor-pointer border-b-2 px-3 py-2 text-sm font-medium capitalize transition-colors duration-150 ease-out focus-visible:-outline-offset-2"
                     :class="tab === name ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink'"
-                    @click="tab = name"
+                    @click="choose(name)"
                 >
-                    {{ name }}
+                    {{ tabLabel(name) }}
                 </button>
             </div>
 
@@ -224,6 +261,7 @@ function startEditing(): void {
                     :body-truncated="exchange.request.bodyTruncated"
                 />
                 <WsMessages v-else-if="tab === 'messages'" :blocks="wsBlocks" :failure="wsFailure" />
+                <LogEntryList v-else-if="tab === 'logs'" :items="logs" :exchange-id="exchange.id" />
                 <MessageView
                     v-else
                     :headers="exchange.response.headers"

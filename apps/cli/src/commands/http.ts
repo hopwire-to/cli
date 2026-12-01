@@ -13,6 +13,8 @@ import {
     agentOffLine,
     formatExchange,
     formatLimitReached,
+    formatLogNotice,
+    logLines,
     formatMeteredUsage,
     formatRelayEvent,
     formatTeamEvent,
@@ -22,6 +24,7 @@ import {
     mainPublicUrl,
     publicUrlText,
 } from '../output.js'
+import type { LogFileSpec } from '../log-follow.js'
 import type { BootstrapNode } from '../p2p.js'
 import { startServing, type PublicOptions } from '../serve.js'
 import type { RelayOption } from '../relay.js'
@@ -64,6 +67,14 @@ export interface HttpCommandOptions {
     agent?: boolean
     /** False for --no-ws-capture: WebSocket handshakes are logged, their messages are not. Default true */
     captureWebSocket?: boolean
+    /** --log: log files whose new entries are shown next to the traffic (phase 15) */
+    logs?: readonly LogFileSpec[]
+    /** --share-logs (needs share): teammates who watch the log see the entries too */
+    shareLogs?: boolean
+    /** --log-request-id: forwarded requests carry X-Hopwire-Exchange-Id, for exact links */
+    logRequestId?: boolean
+    /** The directory paths in the lines of the start are shown relative to */
+    cwd?: string
     /** Stops a start that is still under way: what was begun is closed and the start rejects */
     signal?: AbortSignal
 }
@@ -101,7 +112,18 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
     // The line about a tunnel --force stopped follows the startup lines: the mode stays the first line
     const stopped: string[] = []
     const serving = await startServing({
-        services: [{ name: options.serviceName, target, listenPort: options.listenPort, public: options.public }],
+        services: [
+            {
+                name: options.serviceName,
+                target,
+                listenPort: options.listenPort,
+                public: options.public,
+                logs: options.logs,
+            },
+        ],
+        shareLogs: options.shareLogs ?? false,
+        logRequestId: options.logRequestId ?? false,
+        onLogNotice: (serviceName, line) => options.print(formatLogNotice(serviceName, line)),
         inspectPort: options.inspectPort,
         dataDir: options.dataDir,
         force: options.force ?? false,
@@ -161,6 +183,13 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
         if (options.allowAgents === true) {
             options.print(AGENTS_ALLOWED_LINE)
         }
+    }
+    for (const line of logLines(
+        serving.logs,
+        peerKey !== null && options.shareLogs === true,
+        options.cwd ?? process.cwd()
+    )) {
+        options.print(line)
     }
     if (inspectorUrl !== null) {
         options.print(`Inspector    ${inspectorUrl}`)

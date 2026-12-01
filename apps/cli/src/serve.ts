@@ -8,10 +8,12 @@ import type { BridgeEvent, EdgeBridge } from './edge-bridge.js'
 import { HopwireError, errorCode, listenError } from './errors.js'
 import { loadOrCreateIdentity } from './identity.js'
 import { startAgentSocket } from './agent-socket.js'
-import { createInspectorApi } from './inspector-api.js'
+import { createInspectorApi, withLocalLogs } from './inspector-api.js'
 import { startInspectorServer } from './inspector-server.js'
 import { createInterceptor, type Interceptor } from './interceptor.js'
 import { openOwnLog } from './data-dir-holder.js'
+import { InFlightExchanges, followLogFile, type LogFileSpec } from './log-follow.js'
+import type { ExchangeLog } from './log.js'
 import type { Admission, BootstrapNode } from './p2p.js'
 import { createProxyServer } from './proxy-server.js'
 import { Supervisor } from './supervisor.js'
@@ -66,6 +68,8 @@ export interface ServiceOptions {
     listenFallback?: boolean
     /** Serve the service under a public URL through the edge */
     public?: PublicOptions
+    /** --log, services.<name>.logs: log files whose new entries are shown next to the traffic (phase 15) */
+    logs?: readonly LogFileSpec[]
 }
 
 export interface ServeOptions {
@@ -117,6 +121,12 @@ export interface ServeOptions {
     inspectOption: string
     /** False for --no-ws-capture or capture.websocket false: WebSocket messages are not recorded. Default true */
     captureWebSocketMessages?: boolean
+    /** --share-logs (needs share): log entries go into the shared log; without it into the local-only core */
+    shareLogs?: boolean
+    /** capture.logRequestId: forwarded requests carry X-Hopwire-Exchange-Id (decision 144) */
+    logRequestId?: boolean
+    /** A line about a followed log file: gone, unreadable, a limit reached */
+    onLogNotice?: (serviceName: string, line: string) => void
     onExchange: (exchange: CapturedExchange) => void
     onLogError: (serviceName: string) => void
     /** A change of the connection to the edge of one public service */
@@ -139,8 +149,19 @@ export interface ServedService {
     usage: UsageSnapshot | null
 }
 
+/** A followed log file, for the lines of the start. */
+export interface FollowedLog {
+    serviceName: string
+    name: string
+    path: string
+    /** The file does not exist yet; following starts when it appears */
+    waiting: boolean
+}
+
 export interface Serving {
     services: ServedService[]
+    /** The log files that are followed, in the order of the services */
+    logs: FollowedLog[]
     /** http://127.0.0.1:<port> of the inspector, null without it */
     inspectorUrl: string | null
     /** Path of the agent socket, null without one */
@@ -187,14 +208,30 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
             return log.close()
         })
 
+        // Log entries that are not shared go into a core of their own, opened only when a file is followed
+        let localLogs: ExchangeLog | null = null
+        if (options.services.some((service) => (service.logs?.length ?? 0) > 0)) {
+            const local = await log.openLocalLogs()
+            localLogs = local
+            supervisor.add('store', () => local.close())
+        }
+        const shareLogs = options.share && options.shareLogs === true
+
         const interceptors = new Map<string, Interceptor>()
+        const inFlight = new Map<string, InFlightExchanges>()
         const services: ServedService[] = []
         for (const service of options.services) {
             proceed()
+            const tracked = (service.logs?.length ?? 0) > 0 ? new InFlightExchanges() : undefined
+            if (tracked !== undefined) {
+                inFlight.set(service.name, tracked)
+            }
             const interceptor = createInterceptor({
                 target: service.target,
                 serviceName: service.name,
                 log,
+                inFlight: tracked,
+                logRequestId: options.logRequestId === true && tracked !== undefined,
                 allowAgents: options.share && options.allowAgents === true,
                 captureWebSocketMessages: options.captureWebSocketMessages ?? true,
                 onExchange: options.onExchange,
@@ -227,6 +264,34 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 customDomains: [],
                 usage: null,
             })
+        }
+
+        const logs: FollowedLog[] = []
+        for (const service of options.services) {
+            const tracked = inFlight.get(service.name)
+            const target = shareLogs ? log : localLogs
+            if (tracked === undefined || target === null) {
+                continue
+            }
+            for (const file of service.logs ?? []) {
+                proceed()
+                const follower = await followLogFile({
+                    ...file,
+                    serviceName: service.name,
+                    inFlight: tracked,
+                    append: (block) => target.append(block),
+                    agents: shareLogs && options.allowAgents === true,
+                    onNotice: (line) => options.onLogNotice?.(service.name, line),
+                    onLogError: () => {
+                        if (!storeClosing) {
+                            options.onLogError(service.name)
+                        }
+                    },
+                })
+                // Stopped with the servers: its last batch is written before the store closes
+                supervisor.add('servers', () => follower.stop())
+                logs.push({ serviceName: service.name, name: file.name, path: file.path, waiting: follower.waiting })
+            }
         }
 
         const endings: Array<Promise<HopwireError>> = []
@@ -352,7 +417,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
             proceed()
             // One API for both listeners: the same streams, the same replays
             const api = createInspectorApi({
-                sources: [{ origin: 'own', log }],
+                sources: [{ origin: 'own', log: withLocalLogs(log, localLogs) }],
                 status: () => status,
                 // A replay goes to the local target of the exchange's service
                 replayThrough: (exchange) => interceptors.get(exchange.serviceName) ?? null,
@@ -391,6 +456,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
 
         return {
             services,
+            logs,
             inspectorUrl,
             agentSocket,
             agentProblem,

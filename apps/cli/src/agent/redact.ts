@@ -146,3 +146,49 @@ export function redactJsonText(text: string): string {
             isRedactedField(key) ? `"${key}"${colon}"${redacted(value.replace(/^"|"$/g, ''))}"` : whole
     )
 }
+
+/** Shapes of keys and tokens that are redacted wherever they stand in a log entry */
+const KNOWN_SECRETS: readonly RegExp[] = [
+    /\b[sr]k_(?:live|test)_[A-Za-z0-9]{6,}/g,
+    /\bwhsec_[A-Za-z0-9+/=]{8,}/g,
+    /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
+    /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+    /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
+    /\bAKIA[0-9A-Z]{16}\b/g,
+    /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g,
+]
+
+/** `Bearer abc…` and `Basic abc…`: the scheme stays, the credential goes */
+const AUTH_SCHEME = /\b(Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{6,})/g
+
+/**
+ * `password=secret`, `token: abc`, `api_key="x y"` in free text: a sensitive name, `=` or `:`, and a value up to the
+ * next space, comma or semicolon (or its closing quote). A value that is already redacted, or a scheme whose
+ * credential was, is left alone.
+ */
+const KEY_VALUE =
+    /([A-Za-z0-9_.-]+)(\s*[=:]\s*)(?!\[redacted|(?:Bearer|Basic|Token)\s)("[^"\n]*"|'[^'\n]*'|[^\s,;&}\])"']+)/g
+
+/**
+ * A log entry as an agent is shown it (phase 15, decision 144): JSON keys and `key=value` / `key: value` pairs with a
+ * sensitive name, Bearer and Basic credentials, and the known shapes of keys (Stripe, GitHub, Slack, AWS, JWTs)
+ * redacted. Best effort: a log may hold secrets no pattern recognises, and the docs say so.
+ */
+export function redactLogText(text: string): string {
+    let shown = redactJsonText(text)
+    shown = shown.replace(
+        AUTH_SCHEME,
+        (_whole, scheme: string, credential: string) => `${scheme} ${redacted(credential)}`
+    )
+    for (const pattern of KNOWN_SECRETS) {
+        shown = shown.replace(pattern, (secret) => redacted(secret))
+    }
+    return shown.replace(KEY_VALUE, (whole, key: string, separator: string, value: string) => {
+        if (!isRedactedField(key)) {
+            return whole
+        }
+        const quote = /^["']/.exec(value)?.[0] ?? ''
+        const inner = quote === '' ? value : value.slice(1, -1)
+        return `${key}${separator}${quote}${redacted(inner)}${quote}`
+    })
+}

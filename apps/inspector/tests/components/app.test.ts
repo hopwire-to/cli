@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CapturedExchange, CapturedWsMessages, ExchangeRecord, InspectorStatus } from '@hopwire/protocol'
+import type {
+    CapturedExchange,
+    CapturedWsMessages,
+    ExchangeRecord,
+    InspectorStatus,
+    LogEntriesRecord,
+} from '@hopwire/protocol'
 import App from '../../src/App.vue'
 import { exchange, record, status } from '../fixtures'
 import { handshake, wsBlocks } from './fixtures'
@@ -52,6 +58,7 @@ function inspectorApi(options: {
     remote?: ExchangeRecord[]
     replayed?: CapturedExchange
     wsBlocks?: CapturedWsMessages[]
+    logs?: LogEntriesRecord[]
 }) {
     const calls: Call[] = []
     vi.stubGlobal('fetch', (input: string, init?: RequestInit): Promise<Response> => {
@@ -62,6 +69,21 @@ function inspectorApi(options: {
         if (input.startsWith('api/exchanges?')) {
             const origin = new URLSearchParams(input.split('?')[1]).get('origin')
             return Promise.resolve(Response.json(origin === 'remote' ? (options.remote ?? []) : options.own))
+        }
+        if (input.startsWith('api/log-entries?') && options.logs !== undefined) {
+            const exchangeId = new URLSearchParams(input.split('?')[1]).get('exchangeId')
+            const blocks = options.logs
+                .map((record) => ({
+                    ...record,
+                    block: {
+                        ...record.block,
+                        entries: record.block.entries.filter(
+                            (entry) => exchangeId === null || entry.exchangeIds.includes(exchangeId)
+                        ),
+                    },
+                }))
+                .filter((record) => record.block.entries.length > 0)
+            return Promise.resolve(Response.json({ blocks, more: false }))
         }
         if (input.startsWith('api/ws-messages/')) {
             return Promise.resolve(Response.json({ blocks: options.wsBlocks ?? [], more: false }))
@@ -121,13 +143,63 @@ describe('the inspector page', () => {
         expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
             'GET api/status',
             'GET api/exchanges?origin=own&limit=100',
+            'GET api/log-entries?limit=500',
+            `GET api/log-entries?exchangeId=${encodeURIComponent(plain.id)}&origin=own`,
             `POST api/replay/${encodeURIComponent(plain.id)}?origin=own&index=0`,
             'GET api/status',
             'GET api/exchanges?origin=own&limit=100',
+            'GET api/log-entries?limit=500',
+            `GET api/log-entries?exchangeId=${encodeURIComponent(plain.id)}&origin=own`,
         ])
         for (const call of calls) {
             expect(call.url.startsWith('/')).toBe(false)
         }
+        wrapper.unmount()
+    })
+
+    it('opens the log pane from the status bar and selects the request an entry is linked to (phase 15)', async () => {
+        const first = exchange({ path: '/first' })
+        const second = exchange({ path: '/second', timestamp: 2_000 })
+        const entry = (text: string, id: string) => ({
+            readAt: 1_000,
+            text,
+            length: text.length,
+            truncated: false,
+            exchangeIds: [id],
+            ambiguous: false,
+        })
+        inspectorApi({
+            status: status(),
+            own: [record(0, first), record(1, second)],
+            logs: [
+                {
+                    origin: 'own',
+                    block: {
+                        kind: 'log_entries',
+                        serviceName: 'api',
+                        source: 'laravel',
+                        seq: 0,
+                        entries: [
+                            entry('[x] local.INFO: for the first', first.id),
+                            entry('[x] local.ERROR: second', second.id),
+                        ],
+                    },
+                },
+            ],
+        })
+        const wrapper = await mountApp()
+
+        await button(wrapper, 'Logs 2').trigger('click')
+        const pane = wrapper.get('#log-pane')
+        expect(pane.text()).toContain('for the first')
+        await pane.get('#log-level').setValue('error')
+        expect(pane.text()).not.toContain('for the first')
+        await pane.find('li').trigger('click')
+        await flushPromises()
+        expect(wrapper.get('[aria-label="Request details"]').text()).toContain('/second')
+        expect(wrapper.findAll('[role="tab"]').map((tab) => tab.text())).toContain('Logs 1')
+        await button(wrapper, 'Hide logs').trigger('click')
+        expect(wrapper.find('#log-pane').exists()).toBe(false)
         wrapper.unmount()
     })
 

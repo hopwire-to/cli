@@ -4,14 +4,56 @@ import type Hypercore from 'hypercore'
 import type { NoiseStream } from 'hyperdht'
 import {
     isCapturedExchange,
+    isCapturedLogEntries,
     isCapturedWsMessages,
+    logEntryLevel,
     type CapturedExchange,
+    type CapturedLogEntries,
     type CapturedWsMessages,
     type LogBlock,
+    type LogLevel,
 } from '@hopwire/protocol'
 
 export type ExchangeListener = (index: number, exchange: CapturedExchange) => void
 export type WsMessagesListener = (index: number, block: CapturedWsMessages) => void
+export type LogEntriesListener = (block: CapturedLogEntries) => void
+
+/** What `logEntries` is asked for (phase 15). */
+export interface LogEntriesQuery {
+    /** Only the entries linked to this exchange; its start bounds how far back the log is read */
+    exchange?: Pick<CapturedExchange, 'id' | 'timestamp'>
+    /** Only entries read at or after this time, ms since the epoch */
+    since?: number
+    /** Only entries of the file with this name */
+    source?: string
+    /** Only entries of this level */
+    level?: LogLevel
+    /** Only entries whose text contains this, case ignored */
+    contains?: string
+    /** Entries one answer holds at most; the newest are kept */
+    limit: number
+}
+
+/** Answer of `logEntries`: blocks oldest first, each with only the entries that match. */
+export interface LogEntriesSlice {
+    blocks: CapturedLogEntries[]
+    /** True when older entries matched than the answer holds */
+    more: boolean
+}
+
+/** How many of the newest blocks a query for log entries reads at most. */
+export const LOG_ENTRIES_SCAN_BLOCKS = 20_000
+/**
+ * Blocks are appended when they are complete, an exchange at its end and a batch of entries a moment after it was
+ * read: a query stops at the first block that is this much older than what it asks for.
+ */
+const LOG_ENTRIES_SLACK_MS = 60_000
+/** Captured text of log entry blocks kept in memory per log; past it they are read again when asked for. */
+const LOG_ENTRIES_CACHE_BYTES = 64 * 1024 * 1024
+
+/** What one block of a log is, as far as log entry queries need it. */
+type BlockKind =
+    { kind: 'log'; time: number | null; block: CapturedLogEntries | null } | { kind: 'other'; time: number | null }
 
 /** Blocks of recorded messages one answer of `wsMessages` holds at most. */
 export const WS_MESSAGES_PAGE_BLOCKS = 50
@@ -100,6 +142,10 @@ export class ExchangeLog {
     private readonly invalid = new Set<number>()
     /** Blocks of recorded messages that were read or written, by index: the id of their 101 exchange */
     private readonly messageBlocks = new Map<number, string>()
+    /** What the blocks examined by log entry queries are, by index */
+    private readonly kinds = new Map<number, BlockKind>()
+    private cachedLogBytes = 0
+    private readonly logListeners = new Set<LogEntriesListener>()
     /** The WebSockets whose messages were asked for, by the id of their 101 exchange */
     private readonly sessions = new Map<string, WsSession>()
     /** Reads for `wsMessages` run one after the other; two at once would read the same blocks twice */
@@ -129,7 +175,7 @@ export class ExchangeLog {
         }
     }
     private readonly onAppend = (): void => {
-        if (this.listeners.size === 0 && this.wsListeners.size === 0) {
+        if (!this.hasListeners()) {
             return
         }
         this.delivering = this.delivering.then(() => this.deliver())
@@ -205,12 +251,27 @@ export class ExchangeLog {
         return this.core.writable
     }
 
-    /** Appends an exchange or a block of recorded WebSocket messages. */
+    /**
+     * Opens the core for log entries that are not shared (phase 15, decision 144): `logs-local` in the same Corestore,
+     * never announced and never replicated. Only this machine's own log has one; it is closed with it.
+     */
+    async openLocalLogs(): Promise<ExchangeLog> {
+        if (!this.core.writable) {
+            throw new Error('Only the own log has a core for local log entries')
+        }
+        const core = this.store.get<LogBlock>({ name: 'logs-local', valueEncoding: 'json' })
+        await core.ready()
+        return new ExchangeLog(this.store, core, false)
+    }
+
+    /** Appends an exchange, a block of recorded WebSocket messages or a block of log entries. */
     async append(block: LogBlock): Promise<void> {
         const written = this.core.append(block).then(({ length }) => {
             if (isCapturedWsMessages(block)) {
                 // Known without reading it back: lists skip it, the messages of its WebSocket find it
                 this.messageBlocks.set(length - 1, block.exchangeId)
+            } else if (isCapturedLogEntries(block)) {
+                this.remember(length - 1, block)
             }
         })
         this.appending.add(written)
@@ -229,7 +290,7 @@ export class ExchangeLog {
      * that is not on this machine rejects at once.
      */
     async get(index: number, options: { wait?: boolean } = {}): Promise<CapturedExchange> {
-        if (this.invalid.has(index) || this.messageBlocks.has(index)) {
+        if (this.invalid.has(index) || this.messageBlocks.has(index) || this.kinds.get(index)?.kind === 'log') {
             // Not read again: it was looked at and left out
             throw new InvalidBlockError(index)
         }
@@ -341,13 +402,135 @@ export class ExchangeLog {
         }
     }
 
-    /** Remembers what a block that is no exchange is: recorded messages, or a block that is used nowhere. */
+    /** Remembers what a block that is no exchange is: recorded messages, log entries, or a block that is used nowhere. */
     private sortOut(index: number, block: unknown): void {
         if (isCapturedWsMessages(block)) {
             this.messageBlocks.set(index, block.exchangeId)
+        } else if (isCapturedLogEntries(block)) {
+            this.remember(index, block)
         } else {
             this.discard(index)
         }
+    }
+
+    /** Remembers a block of log entries, and keeps it in memory while the cache has room. */
+    private remember(index: number, block: CapturedLogEntries): void {
+        if (this.kinds.get(index)?.kind === 'log') {
+            return
+        }
+        const bytes = block.entries.reduce((sum, entry) => sum + entry.text.length, 0)
+        const keep = this.cachedLogBytes + bytes <= LOG_ENTRIES_CACHE_BYTES
+        if (keep) {
+            this.cachedLogBytes += bytes
+        }
+        this.kinds.set(index, { kind: 'log', time: block.entries[0]?.readAt ?? null, block: keep ? block : null })
+    }
+
+    /**
+     * What one block is, for log entry queries. A block of a teammate's log that is not on this machine is not waited
+     * for: undefined, and it is looked at again by a later query.
+     */
+    private async examine(index: number): Promise<BlockKind | undefined> {
+        const known = this.kinds.get(index)
+        if (known !== undefined) {
+            return known
+        }
+        if (this.invalid.has(index) || this.messageBlocks.has(index)) {
+            return { kind: 'other', time: null }
+        }
+        let block: unknown
+        if (this.core.writable) {
+            block = await this.core.get(index).catch((error: unknown) => {
+                if (this.closed) {
+                    throw error
+                }
+                return null
+            })
+        } else if (await this.core.has(index)) {
+            block = await this.core.get(index, { wait: false }).catch((error: unknown) => {
+                if (this.closed) {
+                    throw error
+                }
+                return null
+            })
+        } else {
+            return undefined
+        }
+        if (isCapturedLogEntries(block)) {
+            this.remember(index, block)
+            return this.kinds.get(index)
+        }
+        const kind: BlockKind = {
+            kind: 'other',
+            // An exchange is appended when it ends
+            time: isCapturedExchange(block) ? block.timestamp + block.response.durationMs : null,
+        }
+        if (isCapturedWsMessages(block)) {
+            this.messageBlocks.set(index, block.exchangeId)
+        } else if (!isCapturedExchange(block)) {
+            this.discard(index)
+        }
+        this.kinds.set(index, kind)
+        return kind
+    }
+
+    /**
+     * Log entries of this log (phase 15), read from the newest block backwards within LOG_ENTRIES_SCAN_BLOCKS: the
+     * ones linked to an exchange, or the newest ones that match the filters. Blocks come back oldest first, each with
+     * only the entries that match.
+     */
+    async logEntries(query: LogEntriesQuery): Promise<LogEntriesSlice> {
+        const length = this.core.length
+        const floor = Math.max(0, length - LOG_ENTRIES_SCAN_BLOCKS)
+        const from = Math.min(query.since ?? Infinity, query.exchange?.timestamp ?? Infinity)
+        const stopBefore = Number.isFinite(from) ? from - LOG_ENTRIES_SLACK_MS : -Infinity
+        const contains = query.contains?.toLowerCase()
+        const blocks: CapturedLogEntries[] = []
+        let count = 0
+        for (let index = length - 1; index >= floor; index--) {
+            const kind = await this.examine(index)
+            if (kind === undefined) {
+                continue
+            }
+            if (kind.time !== null && kind.time < stopBefore) {
+                break
+            }
+            if (kind.kind !== 'log') {
+                continue
+            }
+            const block = kind.block ?? (await this.readLogBlock(index))
+            if (block === null) {
+                continue
+            }
+            const entries = block.entries.filter(
+                (entry) =>
+                    (query.exchange === undefined || entry.exchangeIds.includes(query.exchange.id)) &&
+                    (query.since === undefined || entry.readAt >= query.since) &&
+                    (query.source === undefined || block.source === query.source) &&
+                    (query.level === undefined || logEntryLevel(entry.text) === query.level) &&
+                    (contains === undefined || entry.text.toLowerCase().includes(contains))
+            )
+            const showOmitted =
+                block.omitted !== undefined && query.exchange === undefined && query.contains === undefined
+            if (entries.length === 0 && !showOmitted) {
+                continue
+            }
+            if (count + entries.length > query.limit) {
+                const room = query.limit - count
+                if (room > 0) {
+                    blocks.unshift({ ...block, entries: entries.slice(entries.length - room) })
+                }
+                return { blocks, more: true }
+            }
+            count += entries.length
+            blocks.unshift(entries.length === block.entries.length ? block : { ...block, entries })
+        }
+        return { blocks, more: false }
+    }
+
+    private async readLogBlock(index: number): Promise<CapturedLogEntries | null> {
+        const block = await this.readStored(index)
+        return isCapturedLogEntries(block) ? block : null
     }
 
     /**
@@ -486,7 +669,7 @@ export class ExchangeLog {
     /** Puts the id of one block into the index. Never waits for a peer and never fails on what a block holds. */
     private async index(index: number): Promise<void> {
         let block: unknown
-        if (this.invalid.has(index) || this.messageBlocks.has(index)) {
+        if (this.invalid.has(index) || this.messageBlocks.has(index) || this.kinds.get(index)?.kind === 'log') {
             return
         } else if (this.core.writable) {
             block = await this.core.get(index)
@@ -548,8 +731,22 @@ export class ExchangeLog {
         }
     }
 
+    /** Like `subscribe`, for the blocks of log entries (phase 15). */
+    subscribeLogEntries(listener: LogEntriesListener): () => void {
+        this.startDelivering()
+        this.logListeners.add(listener)
+
+        return () => {
+            this.logListeners.delete(listener)
+        }
+    }
+
+    private hasListeners(): boolean {
+        return this.listeners.size > 0 || this.wsListeners.size > 0 || this.logListeners.size > 0
+    }
+
     private startDelivering(): void {
-        if (this.listeners.size === 0 && this.wsListeners.size === 0) {
+        if (!this.hasListeners()) {
             this.delivered = this.core.length
         }
     }
@@ -560,6 +757,7 @@ export class ExchangeLog {
         this.closed = true
         this.listeners.clear()
         this.wsListeners.clear()
+        this.logListeners.clear()
         this.core.off('append', this.onAppend)
         this.core.off('download', this.onDownload)
         this.following?.destroy()
@@ -574,12 +772,7 @@ export class ExchangeLog {
 
     private async deliver(): Promise<void> {
         // A teammate's log past its budget is not fetched any more, block by block for the listeners neither
-        while (
-            !this.closed &&
-            !this.overBudget &&
-            (this.listeners.size > 0 || this.wsListeners.size > 0) &&
-            this.delivered < this.core.length
-        ) {
+        while (!this.closed && !this.overBudget && this.hasListeners() && this.delivered < this.core.length) {
             const index = this.delivered
             let block: unknown
             try {
@@ -598,6 +791,17 @@ export class ExchangeLog {
                 for (const listener of this.wsListeners) {
                     try {
                         listener(index, block)
+                    } catch {
+                        // One failing listener must not keep the block from the others
+                    }
+                }
+                continue
+            }
+            if (isCapturedLogEntries(block)) {
+                this.remember(index, block)
+                for (const listener of this.logListeners) {
+                    try {
+                        listener(block)
                     } catch {
                         // One failing listener must not keep the block from the others
                     }

@@ -96,9 +96,10 @@ It stops only a tunnel it can be sure of: one that recorded itself in `holder.js
 ```text
 hopwire http <port> [--listen <port>] [--inspect <port> | --no-inspect] [--name <service>]
                     [--share [--allow <pubkey>]... | --share --team [--relay]] [--public [--subdomain <name>]]
+                    [--log <path>]... [--share-logs] [--log-request-id]
 ```
 
-Opens an entry point on `127.0.0.1` and forwards every request to `http://127.0.0.1:<port>`. Each exchange is written to the traffic log, printed as one line and shown in the inspector. Request and response bodies are captured up to 2 MB each; larger bodies are still forwarded in full.
+Opens an entry point on `127.0.0.1` and forwards every request to `http://127.0.0.1:<port>`. Each exchange is written to the traffic log, printed as one line and shown in the inspector. Request and response bodies are captured up to 2 MB each; larger bodies are still forwarded in full. With `--log`, new entries of the service's own log file are shown next to the traffic (see [Log files](#log-files)).
 
 Without `--share` and `--public`, nothing but loopback is opened.
 
@@ -124,9 +125,12 @@ Without `--share` and `--public`, nothing but loopback is opened.
 | `--force` | off | When another tunnel holds the data directory, stop it as Ctrl+C does and start in its place (see [The data directory](#the-data-directory)) |
 | `--no-agent` | the socket is on | Do not let a coding agent on this machine read the traffic. By default it can, through `hopwire mcp` and a socket only your user can open (`<data directory>/run/agent.sock`); nothing reads it until you register `hopwire mcp` with an agent, and what the agent reads goes to its model provider. See [Coding agents](./coding-agents.md) |
 | `--no-ws-capture` | messages are recorded | Log the handshake of a WebSocket but not its messages. By default both directions are recorded, up to 64 KiB per message and 2 MB or 10,000 messages per WebSocket |
-| `--allow-agents` | off | With `--share` only: mark every exchange captured from now on, so teammates who watch with `hopwire watch --agent` let their coding agents read and replay them. Exchanges captured without it stay closed to agents. See [Coding agents](./coding-agents.md#a-teammates-log) |
+| `--allow-agents` | off | With `--share` only: mark every exchange captured from now on, so teammates who watch with `hopwire watch --agent` let their coding agents read and replay them. Exchanges captured without it stay closed to agents. With `--share-logs` it marks the log entries too. See [Coding agents](./coding-agents.md#a-teammates-log) |
 | `--agent` | off | Require the agent socket: stop when it cannot open. Without it a tunnel whose socket cannot open runs without one and prints `Agent        off: ...` |
 | `--subdomain <name>` | the fixed `t-...` URL of your organisation | With `--public` only: a subdomain your organisation reserved in the control plane. 3 to 63 lowercase letters, digits or hyphens; must not start or end with a hyphen, must not start with `t-`, and must not be a reserved name (`www`, `api`, `app`, `edge`, `admin`, `mail`, `status`, `docs`, `hopwire`) |
+| `--log <path>` | none | Follow a log file of the service, for example `storage/logs/laravel.log`, and show its new entries next to the traffic, linked to the requests they were written during. Nothing written before the start is read, and Hopwire never writes to the file. A `*` in the file name (not in a directory of the path) follows the newest matching file, for example `storage/logs/laravel-*.log`. Can be given several times. The entries stay on this machine unless `--share-logs`. See [Log files](#log-files) |
+| `--share-logs` | off | With `--share` and `--log` only: teammates who watch the log also see the new entries of the `--log` files (their coding agents only with `--allow-agents`). Logs often hold secrets and other people's data. Neither the edge nor the control plane ever sees them |
+| `--log-request-id` | off | With `--log` only: every request forwarded to the service carries the header `X-Hopwire-Exchange-Id`. A service that writes it into its log gets exact links when requests overlap. It changes what reaches the service, so it is off by default |
 
 Without `--subdomain`, a logged-in tunnel is served under the fixed URL of its organisation, the same on every start. With `HOPWIRE_DEV_TOKEN` the CLI makes up a random name instead, new on every start: `t-` followed by 12 characters.
 
@@ -169,6 +173,13 @@ With `--allow` the notice ends with `Only the one allowed key can read it or rea
 
 The number in `Traffic log` is what the log already held at the start. The log of a data directory keeps the exchanges of earlier runs.
 
+With `--log` one `Logs` line per file follows, before `Inspector`: the name of the file and its path. A file that does not exist yet ends with `(waiting for the file)`. With `--share-logs` a second `Notice` line names the files whose entries teammates see:
+
+```text
+Logs         laravel  storage/logs/laravel.log
+Notice       Teammates who watch this log see new entries of laravel.log. Logs often hold secrets and other people's data.
+```
+
 After the startup lines Hopwire prints a short `Next steps` block: where to send requests, what to send to whom (the public URL, or the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in) and a link to the guide for that mode. `hopwire up`, `hopwire connect`, `hopwire watch` and `hopwire login` end with such a block too. In a terminal the labels and status codes are coloured; set the environment variable `NO_COLOR` to turn that off. Output that is piped or written to a file is always plain text.
 
 After startup, one line per exchange: method, path, status, duration.
@@ -196,6 +207,37 @@ Update       hopwire 0.2.0 is out (this is 0.1.0); install it with: npm install 
 The CLI did not ask for this and sent its version nowhere: the control plane names the newest release in its answer to the connect token request the tunnel makes anyway, and the CLI compares on your machine. The line appears once per start, and never in private mode or with a dev token. See [No telemetry](./security-and-privacy.md#no-telemetry).
 
 When the local service cannot be reached, the client gets `502` with the body `Hopwire: the local service did not answer (<code>)`, for example `(ECONNREFUSED)`. That exchange is written to the traffic log like any other. The body `Hopwire: the request could not be forwarded` is reserved for a request the CLI could not carry through at all.
+
+### Log files
+
+`--log <path>` follows a log file of the service while the tunnel runs and shows its new entries in the inspector, next to the request they belong to. A path is resolved against the working directory.
+
+- **New entries only.** Following starts at the end of the file. Nothing written before the tunnel started is read, and Hopwire never writes to the file.
+- **Entries, not lines.** A line that starts with a timestamp (`[2026-11-30 12:00:00]`, `2026-11-30T12:00:00`, `[30-Nov-2026 ...`) or with `{` starts an entry; the lines after it, such as a stack trace, belong to it. In a file where no line starts like that, every line is an entry. An entry ends at the next start, or after 250 ms without new bytes. Bytes that are not UTF-8 are shown as `U+FFFD`.
+- **Names.** The name of a file is its file name without the extension: `laravel` for `storage/logs/laravel.log`. Two `--log` files with the same name are refused; name them under `logs:` in `hopwire.yaml`.
+- **A `*` in the file name** follows the newest matching file by modification time, for example `storage/logs/laravel-*.log` for Laravel's daily channel. A `*` in a directory of the path is refused.
+- **Rotation.** Following survives a file that is emptied, renamed and created again, or deleted (it waits for it to come back). A file that does not exist at the start is read from its start once it appears. The file is looked at every 100 ms, which also works over Docker bind mounts on macOS.
+- **Limits.** An entry is captured up to 16 KiB (the rest is cut and the entry marked as truncated), a file up to 10 MB per run and 200 entries per second. What the limits leave out is counted, and the terminal says so once per file.
+- **Links.** Each entry is linked to the requests of its service that were in flight when it was read; when none was, to one that ended within the last 250 ms (handlers that log after the response). An entry read while several requests were in flight is linked to all of them and marked as ambiguous. Entries written between requests (queue workers, the scheduler) are linked to nothing and show only in the inspector's log pane.
+- **Exact links.** With `--log-request-id`, every request forwarded to the service carries `X-Hopwire-Exchange-Id: <id>`; the recorded request stays as the client sent it, and a header of that name the client sent is replaced. An entry whose text contains a known exchange id is linked to that exchange alone. In Laravel, a middleware that you register for local development only can add it to every entry: `Log::withContext(['hopwire' => $request->header('X-Hopwire-Exchange-Id')]);`.
+- **Who sees them.** Without `--share-logs` the entries stay on this machine: your inspector, and a coding agent on this machine through `hopwire mcp`. They are kept apart from the shared log and are never announced or replicated. With `--share --share-logs` they go into the shared log, so teammates who run `hopwire watch <log-key>` see them live; their coding agents read them only when you also start with `--allow-agents`. A restart without `--share-logs` stops sharing new entries; entries already shared stay with teammates who copied them, like traffic. The edge and the control plane never see log entries, in public mode too (with `--relay` shared entries cross the edge only as end-to-end encrypted bytes).
+
+While the tunnel runs, one line about a followed file says what keeps it from being read:
+
+```text
+Logs         laravel: the file is gone; waiting for it to come back
+Logs         laravel: cannot be read (EACCES); it is not followed until it is replaced
+Logs         laravel: more than 200 entries in one second; the rest of such a second is counted, not captured
+Logs         laravel: 10 MB captured in this run; further entries are counted, not captured
+```
+
+| Message | Cause |
+| --- | --- |
+| `--share-logs only works together with --share` | `--share-logs` without `--share` |
+| `--share-logs only works together with --log <path>` | `--share-logs` without a file to share |
+| `--log-request-id only works together with --log <path>` | `--log-request-id` without `--log` |
+| `--log takes a * only in the file name, not in a directory of the path` | A `*` in a directory, such as `storage/*/laravel.log` |
+| `Two --log files are both named laravel; give them names of their own under logs: in hopwire.yaml` | Two files with the same file name in different directories |
 
 ### Examples
 
@@ -226,6 +268,14 @@ Public URL with your account, the fixed URL of your organisation or a reserved n
 hopwire login                                     # binds the account to the edge of its control plane
 hopwire http 3000 --public
 hopwire http 3000 --public --subdomain my-api
+```
+
+Show the new entries of Laravel's log next to the traffic, on this machine only, or also to teammates who watch:
+
+```bash
+hopwire http 8000 --log storage/logs/laravel.log
+hopwire http 8000 --log 'storage/logs/laravel-*.log' --log-request-id
+hopwire http 8000 --share --log storage/logs/laravel.log --share-logs
 ```
 
 Public URL through a local edge (`npm run dev --workspace @hopwire/edge`) without an account:
@@ -261,9 +311,11 @@ Asked on the terminal (stderr). The default is in brackets; Enter takes it. Ctrl
 | `Port or URL of the service on this machine` | `PORT` of `.env`, else an explicit port in the `dev` or `start` script of `package.json` | A port (`3000` becomes `http://127.0.0.1:3000`) or an `http` URL on this machine without a path. No port is probed |
 | `Serve it under a public URL?` | no | Only asked when this machine is logged in; otherwise one line names `hopwire login` |
 | `Subdomain (empty: the fixed URL of your organisation)` | empty | Whether your organisation reserved it is checked by `hopwire up` |
+| `Log file to show next to the traffic (empty for none)` | `storage/logs/laravel.log` for the first service when that file exists, else empty | Asked per service, after the public URL. `services.<name>.logs`; a `*` only in the file name |
 | `Another service?` | no | Yes asks the questions above again |
 | `Share with teammates over P2P (hopwire watch, hopwire connect)?` | no | `p2p.share` |
 | `Only machines of your organisation's members (Team plan)?` | no | `p2p.team`; only asked when logged in |
+| `Show the log entries to teammates who watch too?` | no | `p2p.shareLogs`; only asked with sharing and a log file. Logs often hold secrets and other people's data |
 | `Let teammates' coding agents read what is captured?` | no | `p2p.allowAgents`; what an agent reads goes to its model provider |
 
 `p2p.relay` is not asked; the file has it as a comment under `p2p.team`.
@@ -339,6 +391,9 @@ The file format has its own page. In short:
 | `services.<name>.public` | `false` | Serve it under a public URL |
 | `services.<name>.subdomain` | the fixed `t-...` URL of your organisation | Same rule as `--subdomain` |
 | `services.<name>.auth.basic` | | `user:password` the edge asks of every public request (HTTP Basic Auth) |
+| `services.<name>.logs` | none | Log files of the service, as `--log`: a list of paths (relative to the folder of the file) or of `{path, name}` |
+| `p2p.shareLogs` | `false` | Same as `--share-logs`. Needs `p2p.share: true` and a service with `logs` |
+| `capture.logRequestId` | `false` | Same as `--log-request-id`, for every service |
 
 Unknown keys are refused. A file that is not exactly what the format allows stops `hopwire up` with one sentence that names the field, and nothing is started:
 
@@ -364,7 +419,7 @@ Traffic log  <log-key> (0 exchanges)
 Inspector    http://127.0.0.1:4040/<key>
 ```
 
-A public service adds a `Public URL` line after its `Forwarding` line. With `auth.basic` the line ends with `(asks for the user and password of auth.basic)`. With `p2p.share` the `Peer key` and `Notice` lines follow `Traffic log`, as for `hopwire http`.
+A public service adds a `Public URL` line after its `Forwarding` line. With `auth.basic` the line ends with `(asks for the user and password of auth.basic)`. With `p2p.share` the `Peer key` and `Notice` lines follow `Traffic log`, as for `hopwire http`. Services with `logs` add a `Logs` line per file before `Inspector`, its name prefixed with the service when the file has more than one (`Logs         api/laravel  storage/logs/laravel.log`), and with `p2p.shareLogs` the second `Notice` line.
 
 With more than one service, each exchange line starts with the service name, and edge lines end with `(service <name>)`:
 
@@ -512,12 +567,14 @@ hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd
 ## hopwire watch
 
 ```text
-hopwire watch <log-key> [--replay-target <url>] [--inspect <port>] [--team [--relay]]
+hopwire watch <log-key> [--replay-target <url> [--log <path>]...] [--inspect <port>] [--team [--relay]]
 ```
 
 Replicates a teammate's traffic log live to this machine and shows it in the inspector, next to this machine's own log. Each exchange of the teammate's log is also printed as one line.
 
 Replays from the inspector go to `--replay-target`, a service on your own machine, and land in your own log. The teammate's log is never written to. Without `--replay-target`, Replay is off.
+
+When the teammate shares with `--share-logs`, the new entries of their log files show next to their traffic, with no option on your side.
 
 `hopwire watch` always runs the inspector. It uses the traffic log of the data directory, so it cannot run next to `hopwire http` or `hopwire up` on the same data directory; use `--data-dir` for one of them.
 
@@ -536,6 +593,7 @@ Replays from the inspector go to `--replay-target`, a service on your own machin
 | `--team` | off | For a teammate who shares with `--team`: registers the key of this machine with your organisation (`hopwire login` first), so the sharer lets it in |
 | `--relay` | off | With `--team` only: when no direct connection comes about, or the DHT cannot be reached at all, go through the relay of your account's edge (the teammate shares with `--relay`); end-to-end encrypted |
 | `--agent` | off | A coding agent on this machine may read the exchanges the teammate allowed for agents (`--allow-agents`) and replay them to `--replay-target`, through `hopwire mcp`; never on without it. See [Coding agents](./coding-agents.md#a-teammates-log) |
+| `--log <path>` | none | With `--replay-target` only: as for `hopwire http`, follow a log file of your own service, so the entries of your replays show next to them. They stay on this machine. Can be given several times |
 | `--force` | off | As for `hopwire http`: stop the tunnel that holds the data directory first |
 
 ### Output
@@ -549,6 +607,8 @@ Inspector    http://127.0.0.1:4040/<key>
 ```
 
 When the log came through the relay, the `Mode` line is `Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)` and a `Relay        through the edge at <edge>: ...` line follows it.
+
+With `--log` the `Logs` lines of [hopwire http](#output) follow `Replay to`.
 
 Without `--replay-target` the fourth line is:
 
@@ -565,12 +625,14 @@ Replay       off; start hopwire watch with --replay-target <url> to replay to a 
 | `Nobody shares the log ... on the DHT, and the relay did not connect either` | With `--relay`: no sharer on the DHT and none through the relay; the message says why |
 | `The sharer of the log ... was found but no direct connection came about, and the relay did not connect either` | With `--relay`: hole punching and the relay both failed; the message says why |
 | `That is the key of the traffic log on this machine` | `watch` takes the log key a teammate shared |
+| `--log of hopwire watch only works together with --replay-target: it shows the entries of your replays` | `--log` without `--replay-target` |
 
 ### Examples
 
 ```bash
 hopwire watch 5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f
 hopwire watch 5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f --replay-target http://127.0.0.1:3000
+hopwire watch 5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f --replay-target http://127.0.0.1:8000 --log storage/logs/laravel.log
 ```
 
 Watch while your own tunnel runs on the default data directory:
@@ -770,7 +832,7 @@ and the `Relay` line one of:
 hopwire mcp [--read-only] [--data-dir <path>]
 ```
 
-An MCP server over standard input and output, started by a coding agent (Claude Code, Cursor, Codex), not by you. It reaches a tunnel on the same data directory (every tunnel has the agent socket unless started with `--no-agent`) and offers the tools `hopwire_status`, `hopwire_list_exchanges`, `hopwire_get_exchange`, `hopwire_wait_for_exchange`, `hopwire_get_ws_messages` and `hopwire_replay`. It opens no network connection, never opens the traffic log itself and writes no file; its standard output carries MCP messages only. It ends when its input ends. Setup, the tools, the redaction and the error codes: [Coding agents](./coding-agents.md).
+An MCP server over standard input and output, started by a coding agent (Claude Code, Cursor, Codex), not by you. It reaches a tunnel on the same data directory (every tunnel has the agent socket unless started with `--no-agent`) and offers the tools `hopwire_status`, `hopwire_list_exchanges`, `hopwire_get_exchange`, `hopwire_wait_for_exchange`, `hopwire_get_ws_messages`, `hopwire_get_logs` and `hopwire_replay` (seven; six with `--read-only`). It opens no network connection, never opens the traffic log itself and writes no file; its standard output carries MCP messages only. It ends when its input ends. Setup, the tools, the redaction and the error codes: [Coding agents](./coding-agents.md).
 
 ### Options
 

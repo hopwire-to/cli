@@ -89,19 +89,27 @@ describe('hopwire init', () => {
 
     it('(1) writes one private service web on the port of .env when every question is answered with Enter', async () => {
         await writeFile(path.join(dir, '.env'), 'APP_NAME=demo\nPORT=3000\n')
-        answers = ['', '', '', '']
+        answers = ['', '', '', '', '']
 
         await run(['init'], io())
 
         expect(questions).toEqual([
             'Name of the service [web] ',
             'Port or URL of the service on this machine [3000] ',
+            'Log file to show next to the traffic (empty for none) ',
             'Another service? [y/N] ',
             'Share with teammates over P2P (hopwire watch, hopwire connect)? [y/N] ',
         ])
         const config = parseConfig(await written())
         expect(config.services).toEqual([
-            { name: 'web', local: new URL('http://127.0.0.1:3000'), public: false, subdomain: null, basicAuth: null },
+            {
+                name: 'web',
+                local: new URL('http://127.0.0.1:3000'),
+                public: false,
+                subdomain: null,
+                basicAuth: null,
+                logs: [],
+            },
         ])
         expect(config.share).toBe(false)
         expect(config.edgeUrl).toBeNull()
@@ -111,7 +119,7 @@ describe('hopwire init', () => {
 
     it('(2) takes edge.url and controlPlane.url of a public service from the account', async () => {
         await logIn()
-        answers = ['api', '8080', 'y', 'demo-api', '', '']
+        answers = ['api', '8080', 'y', 'demo-api', '', '', '']
 
         await run(['init'], io())
 
@@ -127,6 +135,7 @@ describe('hopwire init', () => {
                 public: true,
                 subdomain: 'demo-api',
                 basicAuth: null,
+                logs: [],
             },
         ])
         // The API token never goes into the file
@@ -134,7 +143,7 @@ describe('hopwire init', () => {
     })
 
     it('(3) does not ask about a public URL without a login and names hopwire login', async () => {
-        answers = ['web', '3000', 'n', 'n']
+        answers = ['web', '3000', '', 'n', 'n']
 
         await run(['init'], io())
 
@@ -146,7 +155,7 @@ describe('hopwire init', () => {
 
     it('says when the account names no edge yet and keeps the service private', async () => {
         await logIn(null)
-        answers = ['web', '3000', 'n', 'n']
+        answers = ['web', '3000', '', 'n', 'n']
 
         await run(['init'], io())
 
@@ -276,7 +285,7 @@ describe('hopwire init', () => {
 
     it('(10) never writes auth.basic outside a comment', async () => {
         await logIn()
-        answers = ['api', '8080', 'y', '', 'y', 'hooks', '4000', 'y', 'demo-hooks', '', 'y', 'y', 'y']
+        answers = ['api', '8080', 'y', '', '', 'y', 'hooks', '4000', 'y', 'demo-hooks', '', '', 'y', 'y', 'y']
 
         await run(['init'], io())
 
@@ -308,9 +317,24 @@ describe('hopwire init', () => {
         expect(uncommented(await written())).not.toMatch(/auth|basic/)
     })
 
+    it('suggests the Laravel log, writes it relative to the file and asks whether to share its entries (phase 15)', async () => {
+        await mkdir(path.join(dir, 'storage', 'logs'), { recursive: true })
+        await writeFile(path.join(dir, 'storage', 'logs', 'laravel.log'), '')
+        answers = ['web', '3000', '', 'n', 'y', 'y', 'n']
+
+        await run(['init'], io())
+
+        expect(questions).toContain('Log file to show next to the traffic (empty for none) [storage/logs/laravel.log] ')
+        expect(questions).toContain('Show the log entries to teammates who watch too? [y/N] ')
+        expect(stderr).toContain("Logs often hold secrets and other people's data.")
+        const config = parseConfig(await written())
+        expect(config.services[0]?.logs).toEqual([{ path: 'storage/logs/laravel.log', name: 'laravel' }])
+        expect(config.shareLogs).toBe(true)
+    })
+
     it('writes team and allowAgents from the answers, and relay only as a comment', async () => {
         await logIn()
-        answers = ['web', '3000', 'n', 'n', 'y', 'y', 'y']
+        answers = ['web', '3000', 'n', '', 'n', 'y', 'y', 'y']
 
         await run(['init'], io())
 
@@ -327,7 +351,7 @@ describe('hopwire init', () => {
     })
 
     it('asks again after an answer the format does not take', async () => {
-        answers = ['', 'http://example.com:3000', '70000', '3000', 'maybe', 'y', 'web', 'api', '8080', 'n', 'n']
+        answers = ['', 'http://example.com:3000', '70000', '3000', '', 'maybe', 'y', 'web', 'api', '8080', '', 'n', 'n']
 
         await run(['init'], io())
 
@@ -450,24 +474,29 @@ describe('the template of hopwire init', () => {
                 local: new URL(`http://127.0.0.1:${3000 + index}`),
                 public: false,
                 subdomain: null,
+                logs: [],
             })),
             edgeUrl: null,
             controlPlaneUrl: null,
             share: false,
             team: false,
             allowAgents: false,
+            shareLogs: false,
         })
         expect(parseConfig(text).services.map((service) => service.name)).toEqual(names)
     })
 
     it('keeps the order of hopwire.example.yaml and comments every field that was not asked', () => {
         const text = renderConfig({
-            services: [{ name: 'web', local: new URL('http://127.0.0.1:3000'), public: false, subdomain: null }],
+            services: [
+                { name: 'web', local: new URL('http://127.0.0.1:3000'), public: false, subdomain: null, logs: [] },
+            ],
             edgeUrl: null,
             controlPlaneUrl: null,
             share: true,
             team: false,
             allowAgents: false,
+            shareLogs: false,
         })
         const keys = text
             .split('\n')

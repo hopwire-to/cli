@@ -341,7 +341,7 @@ Things to know:
   Edge         connected again; the public URL is served
   ```
 
-- **No content at the edge.** The edge does not store requests or responses, and neither does the control plane. The record of your traffic is the Hypercore log on your machine.
+- **No content at the edge.** The edge does not store requests or responses, and neither does the control plane. The record of your traffic is the Hypercore log on your machine. Entries of log files you follow with `--log` are never sent to the edge or the control plane, in public mode too; they stay on your machine or go to teammates over P2P with `--share-logs`.
 - **HTTP and WebSocket only.** No raw TCP or UDP. An upgrade request for anything but a WebSocket gets `501`.
 
 ## Headers your service sees

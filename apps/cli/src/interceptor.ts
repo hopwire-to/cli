@@ -4,6 +4,7 @@ import https from 'node:https'
 import { WebSocket, type ClientOptions } from 'ws'
 import {
     BODY_CAPTURE_LIMIT_BYTES,
+    EXCHANGE_ID_HEADER,
     WS_MESSAGE_MAX_BYTES,
     getHeader,
     headerListFromRaw,
@@ -17,6 +18,7 @@ import {
     type LogBlock,
 } from '@hopwire/protocol'
 import { BodyCapture } from './body-capture.js'
+import type { InFlightExchanges } from './log-follow.js'
 import { WS_CLOSE_TIMEOUT_MS } from './websocket.js'
 import { NO_WS_CAPTURE, captureWebSocket, type WsCapture, type WsCaptureLimits } from './ws-capture.js'
 
@@ -117,6 +119,16 @@ export interface InterceptorOptions {
     webSocketCaptureLimits?: WsCaptureLimits
     /** --allow-agents: every exchange is marked for teammates' coding agents (agents: true, decision 140) */
     allowAgents?: boolean
+    /**
+     * The exchanges of this service in flight, for linking the entries of its log files (phase 15): every exchange
+     * is reported from its start until it is in the log or given up
+     */
+    inFlight?: InFlightExchanges
+    /**
+     * capture.logRequestId (decision 144): every request forwarded to the local service carries
+     * X-Hopwire-Exchange-Id with the id of its exchange; the logged request stays as the client sent it
+     */
+    logRequestId?: boolean
     /** Called after an exchange was appended to the log. */
     onExchange?: (exchange: CapturedExchange) => void
     /** Called when appending to the log failed. Proxying is not affected. */
@@ -164,6 +176,10 @@ export function createInterceptor(options: InterceptorOptions): Interceptor {
         const completed = new Promise<CapturedExchange | null>((resolve) => {
             settle = resolve
         })
+        const ended = options.inFlight?.begin(id)
+        if (ended !== undefined) {
+            void completed.then(ended)
+        }
 
         /** Logs the exchange once the request body was read; the duration ends with the response. */
         const record = async (
@@ -211,11 +227,23 @@ export function createInterceptor(options: InterceptorOptions): Interceptor {
         return { id, requestCapture, responseCapture, completed, settle, record }
     }
 
+    /** The request as it goes to the local service: with capture.logRequestId it names its exchange. */
+    function withExchangeId<T extends { headers: HeaderList }>(request: T, id: string): T {
+        if (options.logRequestId !== true) {
+            return request
+        }
+        const name = EXCHANGE_ID_HEADER.toLowerCase()
+        // A client cannot choose the id the service logs
+        const headers: HeaderList = request.headers.filter(([header]) => header.toLowerCase() !== name)
+        headers.push([EXCHANGE_ID_HEADER, id])
+        return { ...request, headers }
+    }
+
     return {
         async forward(request: InboundRequest): Promise<InterceptedResponse> {
-            const { requestCapture, responseCapture, completed, settle, record: recordAfter } = begin(request)
+            const { id, requestCapture, responseCapture, completed, settle, record: recordAfter } = begin(request)
 
-            const sent = sendUpstream(target, request, requestCapture)
+            const sent = sendUpstream(target, withExchangeId(request, id), requestCapture)
             const record = (status: number, headers: HeaderList): Promise<void> =>
                 recordAfter(status, headers, sent.requestBody.read)
 
@@ -285,7 +313,7 @@ export function createInterceptor(options: InterceptorOptions): Interceptor {
 
             let answer: UpstreamHandshake
             try {
-                answer = await openUpstreamSocket(target, request)
+                answer = await openUpstreamSocket(target, withExchangeId(request, id))
             } catch (error) {
                 if (request.signal?.aborted === true) {
                     settle(null)

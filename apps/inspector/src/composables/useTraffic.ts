@@ -4,10 +4,20 @@ import type {
     CapturedWsMessages,
     ExchangeRecord,
     InspectorStatus,
+    LogEntriesRecord,
     ReplayOverrides,
     WsMessagesRecord,
 } from '@hopwire/protocol'
-import { API_BASE, ApiError, fetchExchanges, fetchStatus, fetchWsMessages, replayExchange } from '../lib/api'
+import {
+    API_BASE,
+    ApiError,
+    fetchExchanges,
+    fetchLogEntries,
+    fetchStatus,
+    fetchWsMessages,
+    replayExchange,
+} from '../lib/api'
+import { logItems as toLogItems, mergeLogItems, omittedOf, type LogItem } from '../lib/log-entries'
 import { mergeRecords, olderPages, shownOrigins } from '../lib/records'
 import { mergeBlocks, sessionKey } from '../lib/ws-messages'
 import { STREAM_CLOSED_MESSAGE, streamStateAfterError, type StreamState } from '../lib/stream'
@@ -40,6 +50,40 @@ export function createTraffic() {
     const wsSessions = shallowRef(new Map<string, CapturedWsMessages[]>())
     /** Why the messages of a WebSocket could not be loaded, by sessionKey */
     const wsFailures = shallowRef(new Map<string, string>())
+    /** Entries of the local service's log files (phase 15), oldest first */
+    const logs = shallowRef<LogItem[]>([])
+    /** Entries and bytes the limits of the log files left out */
+    const logsOmitted = ref({ entries: 0, bytes: 0 })
+
+    function addLogRecords(records: LogEntriesRecord[]): void {
+        logs.value = mergeLogItems(logs.value, toLogItems(records))
+        const omitted = omittedOf(records)
+        if (omitted.entries > 0) {
+            logsOmitted.value = {
+                entries: logsOmitted.value.entries + omitted.entries,
+                bytes: logsOmitted.value.bytes + omitted.bytes,
+            }
+        }
+    }
+
+    /** The entries linked to an exchange that lies before what the first load brought */
+    async function loadExchangeLogs(record: ExchangeRecord): Promise<void> {
+        try {
+            const page = await fetchLogEntries({ exchangeId: record.exchange.id, origin: record.origin })
+            logs.value = mergeLogItems(logs.value, toLogItems(page.blocks))
+        } catch {
+            // A tunnel before phase 15 has no such route: the exchange simply shows no entries
+        }
+    }
+
+    async function loadLogs(): Promise<void> {
+        try {
+            const page = await fetchLogEntries({ limit: 500 })
+            logs.value = mergeLogItems(logs.value, toLogItems(page.blocks))
+        } catch {
+            // As above
+        }
+    }
 
     function setSession(key: string, blocks: CapturedWsMessages[]): void {
         const next = new Map(wsSessions.value)
@@ -98,7 +142,10 @@ export function createTraffic() {
             failure.value = null
             if (!sameLog) {
                 wsSessions.value = new Map()
+                logs.value = []
+                logsOmitted.value = { entries: 0, bytes: 0 }
             }
+            void loadLogs()
             // What arrived on the stream while it was away: the open WebSockets are loaded again
             for (const key of wsSessions.value.keys()) {
                 const found = records.value.find((record) => sessionKey(record.origin, record.exchange.id) === key)
@@ -130,6 +177,9 @@ export function createTraffic() {
             if (known !== undefined) {
                 setSession(key, mergeBlocks(known, [block]))
             }
+        })
+        opening.addEventListener('log_entries', (event) => {
+            addLogRecords([JSON.parse((event as MessageEvent<string>).data) as LogEntriesRecord])
         })
         opening.addEventListener('error', () => {
             // After an error the browser either tries again by itself or has closed the stream for good
@@ -184,6 +234,9 @@ export function createTraffic() {
         wsSessions,
         wsFailures,
         loadWsMessages,
+        logs,
+        logsOmitted,
+        loadExchangeLogs,
     }
 }
 

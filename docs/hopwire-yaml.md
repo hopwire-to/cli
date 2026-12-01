@@ -66,6 +66,7 @@ inspector:
 agent: true           # optional
 capture:              # optional
   websocket: true     # optional
+  logRequestId: false # optional
 edge:
     url: ws://127.0.0.1:8787     # required as soon as a service is public
 controlPlane:
@@ -77,6 +78,7 @@ p2p:
     team: false       # optional, instead of allow
     relay: false      # optional, needs team
     allowAgents: false  # optional
+    shareLogs: false  # optional, needs share and a service with logs
 services:             # required, at least one
     <name>:
         local: http://127.0.0.1:3000   # required
@@ -84,9 +86,13 @@ services:             # required, at least one
         subdomain: <name>              # optional
         auth:
             basic: <user>:<password>   # optional
+        logs:                          # optional
+            - <path>
+            - path: <path>
+              name: <name>
 ```
 
-Top-level keys: `version`, `inspector`, `agent`, `edge`, `controlPlane`, `p2p` and `services`. Nothing else is accepted, at any level.
+Top-level keys: `version`, `inspector`, `agent`, `capture`, `edge`, `controlPlane`, `p2p` and `services`. Nothing else is accepted, at any level.
 
 ## Fields
 
@@ -150,6 +156,26 @@ Whether the messages of WebSockets are recorded, for every service. `false` reco
 | Problem | Message |
 |---|---|
 | Not `true` or `false` | `hopwire.yaml: capture.websocket must be true or false.` |
+
+### `capture.logRequestId`
+
+| | |
+|---|---|
+| Type | `true` or `false` |
+| Required | no |
+| Default | `false` |
+
+`true` is `--log-request-id` of `hopwire http`, for every service: every request forwarded to a service carries the header `X-Hopwire-Exchange-Id: <id>`. The recorded request stays as the client sent it; a header of that name the client sent is replaced. A log entry whose text contains a known exchange id is linked to that exchange alone, so entries are linked exactly even when requests overlap. In Laravel, a middleware registered for local development only can add it to every entry:
+
+```text
+Log::withContext(['hopwire' => $request->header('X-Hopwire-Exchange-Id')]);
+```
+
+It is off by default because it changes what reaches the service. See [`services.<name>.logs`](#servicesnamelogs).
+
+| Problem | Message |
+|---|---|
+| Not `true` or `false` | `hopwire.yaml: capture.logRequestId must be true or false.` |
 
 ### `edge.url`
 
@@ -300,6 +326,24 @@ The list is validated whether or not `p2p.share` is `true`, and only has an effe
 | Not `true` or `false` | `hopwire.yaml: p2p.allowAgents must be true or false.` |
 | Without `p2p.share: true` | `hopwire.yaml: p2p.allowAgents needs p2p.share: true; it lets the coding agents of teammates who watch the shared log read it.` |
 
+### `p2p.shareLogs`
+
+| | |
+|---|---|
+| Type | boolean |
+| Required | no |
+| Default | `false` |
+
+`true` is `--share-logs` of `hopwire http`: the new entries of the log files under `services.<name>.logs` go into the shared log, so teammates who run `hopwire watch <log-key>` see them live next to the traffic. Their coding agents read them only with `p2p.allowAgents: true` as well. Without it the entries stay on this machine. Logs often hold secrets and other people's data; the start output says so in a `Notice` line that names the files. The edge and the control plane never see log entries (with `--relay` shared entries cross the edge only as end-to-end encrypted bytes).
+
+A restart without it stops sharing new entries. Entries already shared stay with teammates who copied them, like traffic.
+
+| Problem | Message |
+|---|---|
+| Not `true` or `false` | `hopwire.yaml: p2p.shareLogs must be true or false.` |
+| Without `p2p.share: true` | `hopwire.yaml: p2p.shareLogs needs p2p.share: true; it lets teammates who watch the shared log see the entries of the log files.` |
+| No service has `logs` | `hopwire.yaml: p2p.shareLogs needs a service with logs; name the log files to share under services.<name>.logs.` |
+
 ### `services`
 
 | | |
@@ -322,7 +366,7 @@ One entry per local service. The name shows in the inspector and in the output o
 | Two keys that are one name | `hopwire.yaml: services.1 is given twice; a number and the same number in quotes are one service name, so give each service its own.` |
 | The same key twice | `hopwire.yaml is not valid YAML: Map keys must be unique at line 6, column 5; correct the file and start again.` |
 | Empty name, control characters or more than 255 bytes | `hopwire.yaml: services[""] is not a usable service name; use 1 to 255 bytes without control characters.` |
-| A service without settings (`web:` and nothing below) | `hopwire.yaml: services.web must be a mapping with the keys local, public, subdomain and auth.` |
+| A service without settings (`web:` and nothing below) | `hopwire.yaml: services.web must be a mapping with the keys local, public, subdomain, auth and logs.` |
 
 ### `services.<name>.local`
 
@@ -411,12 +455,48 @@ Rules:
 
 See [Basic Auth](#basic-auth) for how it behaves and what to watch out for.
 
+### `services.<name>.logs`
+
+| | |
+|---|---|
+| Type | list of paths, or of mappings with `path` and `name` |
+| Required | no |
+| Default | none: no log file is read |
+
+Log files of the service whose new entries are shown next to the traffic, linked to the requests they were written during. It is `--log` of `hopwire http`; how files are followed, cut into entries and linked is described in the [CLI reference](./cli-reference.md#log-files).
+
+```yaml
+services:
+    api:
+        local: http://localhost:8000
+        logs:
+            - storage/logs/laravel.log
+            - path: storage/logs/worker-*.log
+              name: worker
+p2p:
+    share: true
+    shareLogs: true
+```
+
+- A path is relative to the folder of `hopwire.yaml`, or absolute.
+- Nothing written before the start is read, and Hopwire never writes to the file.
+- A `*` in the file name follows the newest matching file (Laravel's daily channel: `storage/logs/laravel-*.log`). A `*` in a directory of the path is refused.
+- The name labels the entries in the inspector and for agents. Without `name` it is the file name without its extension (`laravel`). Names must differ within a service.
+- The entries stay on this machine unless [`p2p.shareLogs`](#p2psharelogs) is `true`.
+
+| Problem | Message |
+|---|---|
+| Not a list | `hopwire.yaml: services.api.logs must be a list of log files, each a path or a mapping with path and name.` |
+| An empty path, or a `*` in a directory | `hopwire.yaml: services.api.logs[0] must be the path of a log file, relative to the folder of this file or absolute, with a * at most in the file name.` |
+| An empty `name`, or one with control characters or more than 255 characters | `hopwire.yaml: services.api.logs[1].name must be a name of 1 to 255 characters without control characters.` |
+| Two files with the same name | `hopwire.yaml: services.api.logs[1] is named laravel like another log file of this service; give it a name of its own with name:.` |
+
 ## Messages for the file as a whole
 
 | Problem | Message |
 |---|---|
 | Empty file | `hopwire.yaml is empty; it needs "version: 1" and at least one service.` |
-| The file is a list or a plain value | `hopwire.yaml must be a mapping with the keys version, inspector, agent, edge, controlPlane, p2p and services.` |
+| The file is a list or a plain value | `hopwire.yaml must be a mapping with the keys version, inspector, agent, capture, edge, controlPlane, p2p and services.` |
 | YAML syntax error | `hopwire.yaml is not valid YAML: <what> at line <n>, column <n>; correct the file and start again.` |
 | An alias without its anchor, or aliases nested too deep | `hopwire.yaml is not valid YAML: an alias (*name) has no anchor, or aliases are nested too deep; correct the file and start again.` |
 | An unknown top-level key, for example `service` | `hopwire.yaml: service is not a key Hopwire knows; the file takes version, inspector, agent, edge, controlPlane, p2p and services.` |
@@ -500,6 +580,8 @@ Public URL   <url>                         only for a public service
 Traffic log  <log-key> (<n> exchanges)
 Peer key     <public key of this machine>  only with p2p.share: true
 Notice       ...                           only with p2p.share: true
+Logs         <name>  <path>                one per log file under services.<name>.logs
+Notice       ...                           only with p2p.shareLogs: true
 Inspector    http://127.0.0.1:<port>/<key>
 ```
 
@@ -554,6 +636,7 @@ With several services the edge lines end in ` (service <name>)` and the log line
 ### In the inspector
 
 - All services show up in one inspector. Every exchange carries the name of its service.
+- The entries of the services' log files are linked to the requests of their own service (Logs tab), and all of them are in the log pane.
 - Replay sends an exchange to the local URL of its own service.
 
 ### Stopping
@@ -696,6 +779,9 @@ p2p:
     # Instead of the list: only machines of the members of your organisation (Team plan, `hopwire login`).
     # The control plane of your account then names the keys of the team; your traffic still passes no server.
     # team: true
+    # With share: teammates who watch the log also see the new entries of the services' log files (logs: below).
+    # Logs often hold secrets and other people's data; teammates' coding agents read them only with allowAgents.
+    # shareLogs: true
 
 # One entry per local service; the name shows in the inspector and is what a teammate passes to --service.
 # Every service gets a loopback entry point, counted up from 4041 in the order of this file (the port of the
@@ -705,6 +791,14 @@ services:
     web:
         # An http URL on this machine without a path.
         local: http://127.0.0.1:3000
+        # Log files whose new entries are shown next to the traffic, linked to the requests they were written during.
+        # Nothing written before the start is read; Hopwire never writes to them. Relative to this file. A * in the
+        # file name follows the newest match (Laravel's daily channel); name labels the entries. The entries stay on
+        # this machine unless p2p.shareLogs; the edge never sees them.
+        # logs:
+        #     - storage/logs/laravel.log
+        #     - path: storage/logs/worker-*.log
+        #       name: worker
 
     # Public under a subdomain of its own, and only for those who know user and password.
     api:

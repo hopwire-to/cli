@@ -13,9 +13,16 @@ import UiButton from './UiButton.vue'
 interface Props {
     status: InspectorStatus | null
     stream: StreamState
+    /** Entries of the service's log files that are known; the Logs button shows once there are any (phase 15) */
+    logCount?: number
+    logsOpen?: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { logCount: 0, logsOpen: false })
+
+const emit = defineEmits<{
+    'toggle-logs': []
+}>()
 
 const { theme, toggleTheme } = useTheme()
 
@@ -99,6 +106,15 @@ const replayTarget = computed(() => (props.status === null ? null : replayTarget
                 ></span>
                 {{ STREAM_LABELS[stream] }}
             </span>
+            <UiButton
+                v-if="logCount > 0 || logsOpen"
+                variant="quiet"
+                :aria-pressed="logsOpen"
+                aria-controls="log-pane"
+                @click="emit('toggle-logs')"
+            >
+                {{ logsOpen ? 'Hide logs' : `Logs ${logCount}` }}
+            </UiButton>
             <UiButton
                 variant="quiet"
                 :aria-label="`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`"

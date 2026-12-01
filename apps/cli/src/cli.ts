@@ -25,6 +25,7 @@ import { startWatch, type RunningWatch } from './commands/watch.js'
 import { ConfigError, isServiceName, loadConfig, type HopwireConfig } from './config.js'
 import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js'
 import { loadOrCreateIdentity } from './identity.js'
+import { defaultLogName, isFollowablePath, type LogFileSpec } from './log-follow.js'
 import { DOCS_URL, printable } from './output.js'
 import type { ControlPlaneClient } from './control-plane-client.js'
 import type { BootstrapNode } from './p2p.js'
@@ -108,6 +109,15 @@ Options for http:
                          model provider; exchanges captured without it stay closed to agents
   --no-ws-capture        Log the handshake of a WebSocket but not its messages (by default both directions
                          are recorded, up to 64 KiB per message and 2 MB or 10,000 messages per WebSocket)
+  --log <path>           Follow a log file of the service (storage/logs/laravel.log) and show its new entries
+                         next to the traffic, linked to the requests they were written during. Nothing written
+                         before the start is read; a * in the file name follows the newest match. Can be given
+                         several times. The entries stay on this machine unless --share-logs
+  --share-logs           With --share and --log: teammates who watch the log also see the new entries of the
+                         --log files (their coding agents only with --allow-agents). Logs often hold secrets and
+                         other people's data. Neither the edge nor the control plane ever sees them
+  --log-request-id       With --log: every request forwarded to the service carries X-Hopwire-Exchange-Id; a
+                         service that writes it into its log gets exact links when requests overlap
 
 Options for init:
   --config <path>        The file to write (default ${HOPWIRE_YAML_FILE} in the working directory). An existing file
@@ -171,6 +181,8 @@ Options for watch:
   --agent                Let a coding agent on this machine read the exchanges your teammate allowed for
                          agents (they share with --allow-agents) through hopwire mcp; never on without it.
                          What the agent reads goes to its model provider
+  --log <path>           As for http: follow a log file of your own service, so the entries of your replays
+                         show next to them. They stay on this machine
   --force                As for http: stop the tunnel that holds the data directory first
 
 Global options:
@@ -234,6 +246,9 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
         'relay',
         'allow-agents',
         'no-ws-capture',
+        'log',
+        'share-logs',
+        'log-request-id',
         'public',
         'subdomain',
         'agent',
@@ -244,7 +259,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     id: [],
     rotate: [],
     connect: ['port', 'service', 'allow-host', 'team', 'relay'],
-    watch: ['replay-target', 'inspect', 'team', 'relay', 'agent', 'force'],
+    watch: ['replay-target', 'inspect', 'team', 'relay', 'agent', 'log', 'force'],
     login: ['api', 'token', 'no-browser'],
     logout: [],
     mcp: ['read-only'],
@@ -397,8 +412,15 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         const replayTarget = values['replay-target'] === undefined ? null : parseReplayTarget(values['replay-target'])
         const inspectPort = parsePort(values.inspect ?? String(INSPECTOR_DEFAULT_PORT), '--inspect', 0)
         relayNeedsTeam(values)
+        if (values.log !== undefined && replayTarget === null) {
+            throw new UsageError(
+                '--log of hopwire watch only works together with --replay-target: it shows the entries of your replays'
+            )
+        }
         return startWatch({
             force: values.force ?? false,
+            logs: parseLogs(values.log, io.cwd ?? process.cwd()),
+            cwd: io.cwd ?? process.cwd(),
             logKey,
             replayTarget,
             inspectPort,
@@ -460,6 +482,16 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     if (values['allow-agents'] && !values.share) {
         throw new UsageError('--allow-agents only works together with --share')
     }
+    if (values['share-logs'] && !values.share) {
+        throw new UsageError('--share-logs only works together with --share')
+    }
+    if (values['share-logs'] && values.log === undefined) {
+        throw new UsageError('--share-logs only works together with --log <path>')
+    }
+    if (values['log-request-id'] && values.log === undefined) {
+        throw new UsageError('--log-request-id only works together with --log <path>')
+    }
+    const logs = parseLogs(values.log, io.cwd ?? process.cwd())
     relayNeedsTeam(values)
     if (values.team && allow.length > 0) {
         throw new UsageError('--team and --allow cannot be combined: with --team the team is the list')
@@ -495,11 +527,40 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         public: values.public ? update.watch(await parsePublic(values.subdomain, io.env, dataDir)) : undefined,
         agent: agentChoice(values),
         captureWebSocket: !(values['no-ws-capture'] ?? false),
+        logs,
+        shareLogs: values['share-logs'] ?? false,
+        logRequestId: values['log-request-id'] ?? false,
+        cwd: io.cwd ?? process.cwd(),
         signal: io.signal,
     })
     // After the lines of the start, so the mode stays the first line of every tunnel
     update.print(io.print)
     return running
+}
+
+/**
+ * The files of --log, resolved against the working directory and named after themselves. Two files with the same name
+ * would label their entries alike; hopwire.yaml can name them apart.
+ */
+function parseLogs(values: string[] | undefined, cwd: string): LogFileSpec[] {
+    const logs: LogFileSpec[] = []
+    for (const value of values ?? []) {
+        if (value === '') {
+            throw new UsageError('--log needs the path of a log file')
+        }
+        const file = path.resolve(cwd, value)
+        if (!isFollowablePath(file)) {
+            throw new UsageError('--log takes a * only in the file name, not in a directory of the path')
+        }
+        const name = defaultLogName(file)
+        if (logs.some((log) => log.name === name)) {
+            throw new UsageError(
+                `Two --log files are both named ${name}; give them names of their own under logs: in hopwire.yaml`
+            )
+        }
+        logs.push({ path: file, name })
+    }
+    return logs
 }
 
 /** The data directory: --data-dir, else HOPWIRE_HOME, else ~/.hopwire. */
@@ -652,6 +713,9 @@ function parse(argv: string[]) {
                 agent: { type: 'boolean' },
                 'no-agent': { type: 'boolean' },
                 'no-ws-capture': { type: 'boolean' },
+                log: { type: 'string', multiple: true },
+                'share-logs': { type: 'boolean' },
+                'log-request-id': { type: 'boolean' },
                 'read-only': { type: 'boolean' },
                 api: { type: 'string' },
                 token: { type: 'boolean' },

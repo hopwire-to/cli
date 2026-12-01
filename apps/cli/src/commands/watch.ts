@@ -3,15 +3,18 @@ import { openOwnLog } from '../data-dir-holder.js'
 import { startAgentSocket } from '../agent-socket.js'
 import { HopwireError, listenError } from '../errors.js'
 import { loadOrCreateIdentity } from '../identity.js'
-import { agentsOnly, createInspectorApi } from '../inspector-api.js'
+import { agentsOnly, createInspectorApi, withLocalLogs } from '../inspector-api.js'
 import { startInspectorServer } from '../inspector-server.js'
 import { createInterceptor, type Interceptor } from '../interceptor.js'
-import { REMOTE_LOG_BUDGET_BYTES } from '../log.js'
+import { InFlightExchanges, followLogFile, type LogFileSpec } from '../log-follow.js'
+import { REMOTE_LOG_BUDGET_BYTES, type ExchangeLog } from '../log.js'
 import {
     MODE_P2P,
     MODE_P2P_RELAYED,
     MODE_P2P_TEAM,
     formatExchange,
+    formatLogNotice,
+    logLines,
     printable,
     relayedLine,
     shortKey,
@@ -54,6 +57,13 @@ export interface WatchCommandOptions {
      * log the sharer marked for agents (spec decision 140). Never on by default: the log was shared with people
      */
     agent?: boolean
+    /**
+     * --log (with a replay target): log files of the watcher's own service, followed like those of hopwire http so
+     * the entries of a replay show next to it (phase 15). They stay on this machine
+     */
+    logs?: readonly LogFileSpec[]
+    /** The directory paths in the lines of the start are shown relative to */
+    cwd?: string
     /** Stops a start that is still under way: what was begun is closed and the start rejects */
     signal?: AbortSignal
 }
@@ -148,6 +158,31 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
             throw joinError('no_connection', logKey, peerKey, options.team !== undefined)
         }
 
+        // The watcher's own log files: never shared, so into the local-only core
+        const logs = options.replayTarget === null ? [] : (options.logs ?? [])
+        let localLogs: ExchangeLog | null = null
+        const inFlight = logs.length > 0 ? new InFlightExchanges() : undefined
+        const followed: Array<{ serviceName: string; name: string; path: string; waiting: boolean }> = []
+        if (inFlight !== undefined && options.replayTarget !== null) {
+            const local = await own.openLocalLogs()
+            localLogs = local
+            supervisor.add('store', () => local.close())
+            const serviceName = options.replayTarget.host
+            for (const file of logs) {
+                proceed()
+                const follower = await followLogFile({
+                    ...file,
+                    serviceName,
+                    inFlight,
+                    append: (block) => local.append(block),
+                    onNotice: (line) => options.print(formatLogNotice(serviceName, line)),
+                })
+                supervisor.add('servers', () => follower.stop())
+                followed.push({ serviceName, name: file.name, path: file.path, waiting: follower.waiting })
+            }
+        }
+        const ownSource = withLocalLogs(own, localLogs)
+
         // Replays keep the service name of the exchange they repeat
         const interceptors = new Map<string, Interceptor>()
         const replayThrough = (serviceName: string): Interceptor | null => {
@@ -160,6 +195,7 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
                     target: options.replayTarget,
                     serviceName,
                     log: own,
+                    inFlight,
                     onExchange: (exchange) => options.print(formatExchange(exchange)),
                     onLogError: () => options.print('Could not write to the traffic log; the replay was still sent'),
                 })
@@ -182,7 +218,7 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
             staticDir: options.inspectorFiles ?? INSPECTOR_FILES,
             sources: [
                 { origin: 'remote', log: remote },
-                { origin: 'own', log: own },
+                { origin: 'own', log: ownSource },
             ],
             status: () => status,
             replayThrough: (exchange) => replayThrough(exchange.serviceName),
@@ -198,7 +234,7 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
             const api = createInspectorApi({
                 sources: [
                     { origin: 'remote', log: agentsOnly(remote) },
-                    { origin: 'own', log: own },
+                    { origin: 'own', log: ownSource },
                 ],
                 status: () => status,
                 replayThrough: (exchange) => replayThrough(exchange.serviceName),
@@ -233,6 +269,9 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
                 ? 'Replay       off; start hopwire watch with --replay-target <url> to replay to a local service'
                 : `Replay to    ${options.replayTarget.origin}`
         )
+        for (const line of logLines(followed, false, options.cwd ?? process.cwd())) {
+            options.print(line)
+        }
         options.print(`Inspector    ${inspector.url}`)
         if (agentSocket !== null) {
             options.print(watchAgentLine(agentSocket, options.replayTarget?.origin ?? null))

@@ -20,6 +20,9 @@ inspector:
 # 10,000 messages per WebSocket). Uncomment to record the handshake only, as --no-ws-capture does.
 # capture:
 #     websocket: false
+#     # Every request forwarded to a service carries X-Hopwire-Exchange-Id; a service that writes it into its log
+#     # (Log::withContext in Laravel) gets exact links between its log entries and the requests. Off by default.
+#     logRequestId: true
 
 # The edge that serves the public URLs. Needed as soon as one service has `public: true`.
 # Local development: `npm run dev --workspace @hopwire/edge` listens on ws://127.0.0.1:8787.
@@ -50,6 +53,9 @@ p2p:
     # With team: teammates whose network allows no direct connection (UDP blocked, strict NAT on both sides) come
     # in through the relay of your account's edge on port 443, end-to-end encrypted. Direct P2P is tried first.
     # relay: true
+    # With share: teammates who watch the log also see the new entries of the services' log files (logs: below).
+    # Logs often hold secrets and other people's data; teammates' coding agents read them only with allowAgents.
+    # shareLogs: true
 
 # One entry per local service; the name shows in the inspector and is what a teammate passes to --service.
 # Every service gets a loopback entry point, counted up from 4041 in the order of this file (the port of the
@@ -59,6 +65,14 @@ services:
     web:
         # An http URL on this machine without a path.
         local: http://127.0.0.1:3000
+        # Log files whose new entries are shown next to the traffic, linked to the requests they were written during.
+        # Nothing written before the start is read; Hopwire never writes to them. Relative to this file. A * in the
+        # file name follows the newest match (Laravel's daily channel); name labels the entries. The entries stay on
+        # this machine unless p2p.shareLogs, and never go through the edge.
+        # logs:
+        #     - storage/logs/laravel.log
+        #     - path: storage/logs/worker-*.log
+        #       name: worker
 
     # Public under a subdomain of its own, and only for those who know user and password.
     api:

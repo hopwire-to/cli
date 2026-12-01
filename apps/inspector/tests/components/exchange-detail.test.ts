@@ -11,6 +11,7 @@ import type {
 import ExchangeDetail from '../../src/components/ExchangeDetail.vue'
 import { ApiError } from '../../src/lib/api'
 import { textToBase64 } from '../../src/lib/body'
+import { logItems } from '../../src/lib/log-entries'
 import { exchange, record, status } from '../fixtures'
 import { JSON_BODY, binary, handshake, truncated, wsBlocks } from './fixtures'
 
@@ -438,5 +439,64 @@ describe('ExchangeDetail', () => {
 
             expect(wrapper.text()).not.toContain('remote log')
         })
+    })
+})
+
+describe('the Logs tab of an exchange (phase 15)', () => {
+    const items = (exchangeId: string, ambiguous = false) =>
+        logItems([
+            {
+                origin: 'own',
+                block: {
+                    kind: 'log_entries',
+                    serviceName: 'api',
+                    source: 'laravel',
+                    seq: 0,
+                    entries: [
+                        {
+                            readAt: 1_000,
+                            text: '[x] local.ERROR: boom\n#0 /app/vendor/a.php(1): x()\n#1 /app/app/Hook.php(9): y()',
+                            length: 70,
+                            truncated: false,
+                            exchangeIds: ambiguous ? [exchangeId, 'other-1', 'other-2'] : [exchangeId],
+                            ambiguous,
+                        },
+                    ],
+                },
+            },
+        ])
+
+    function mountWithLogs(shown: ExchangeRecord, logs: ReturnType<typeof items>) {
+        return mount(ExchangeDetail, {
+            props: { record: shown, status: status(), originalLoaded: false, replay: vi.fn<Replay>(), logs },
+        })
+    }
+
+    it('shows a Logs tab with the count only when the exchange has entries, and asks for them', async () => {
+        const plain = record(0, exchange({ path: '/ok' }))
+        const without = mountWithLogs(plain, [])
+        expect(without.findAll('[role="tab"]').map((tab) => tab.text())).toEqual(['request', 'response'])
+        expect(without.emitted('load-logs')).toHaveLength(1)
+
+        const withLogs = mountWithLogs(plain, items(plain.exchange.id))
+        expect(withLogs.findAll('[role="tab"]').map((tab) => tab.text())).toEqual(['request', 'response', 'Logs 1'])
+        // A success opens on the request
+        expect(withLogs.get('[aria-selected="true"]').text()).toBe('request')
+        await button(withLogs, 'Logs 1').trigger('click')
+        expect(panel(withLogs).text()).toContain('local.ERROR: boom')
+        expect(panel(withLogs).text()).toContain('Error')
+    })
+
+    it('opens a server error on its entries, and says when other requests were in flight', async () => {
+        const failed = record(0, exchange({ path: '/fail', response: { ...exchange().response, status: 500 } }))
+        const wrapper = mountWithLogs(failed, [])
+        await wrapper.setProps({ logs: items(failed.exchange.id, true) })
+        await flushPromises()
+        expect(wrapper.get('[aria-selected="true"]').text()).toBe('Logs 1')
+        expect(panel(wrapper).text()).toContain('also linked to 2 other requests')
+        // The application frame is emphasised, the library frame is not
+        const lines = panel(wrapper).findAll('pre span')
+        expect(lines[1]?.classes()).not.toContain('text-ink')
+        expect(lines[2]?.classes()).toContain('text-ink')
     })
 })

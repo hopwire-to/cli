@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import path from 'node:path'
 import { parseDocument } from 'yaml'
 import {
     INSPECTOR_DEFAULT_PORT,
@@ -9,6 +10,7 @@ import {
     isReservableSubdomain,
 } from '@hopwire/protocol'
 import { HopwireError } from './errors.js'
+import { defaultLogName } from './log-follow.js'
 import { printable } from './output.js'
 import { parseControlPlaneUrl, parseEdgeUrl, parseLocalTarget } from './urls.js'
 
@@ -28,6 +30,11 @@ export interface ServiceConfig {
     subdomain: string | null
     /** `user:password` the edge asks of every public request; null without auth.basic. Never printed */
     basicAuth: string | null
+    /**
+     * logs: log files whose new entries are shown next to the traffic (phase 15). `path` as the file has it,
+     * relative to the folder of hopwire.yaml unless absolute; `name` unique within the service
+     */
+    logs: Array<{ path: string; name: string }>
 }
 
 export interface HopwireConfig {
@@ -51,6 +58,10 @@ export interface HopwireConfig {
     agent: boolean | null
     /** capture.websocket: record the messages of WebSockets (phase 11, decision 135); default true */
     captureWebSocket: boolean
+    /** capture.logRequestId: forwarded requests carry X-Hopwire-Exchange-Id (decision 144); default false */
+    logRequestId: boolean
+    /** p2p.shareLogs: the entries of the services' log files go to teammates who watch (decision 144); needs p2p.share */
+    shareLogs: boolean
     /** In the order of the file */
     services: ServiceConfig[]
 }
@@ -78,7 +89,7 @@ class Problem {
 }
 
 const ROOT_KEYS = ['version', 'inspector', 'agent', 'capture', 'edge', 'controlPlane', 'p2p', 'services'] as const
-const SERVICE_KEYS = ['local', 'public', 'subdomain', 'auth'] as const
+const SERVICE_KEYS = ['local', 'public', 'subdomain', 'auth', 'logs'] as const
 
 const LOCAL_RULE =
     'must be an http URL on this machine without a path, for example http://127.0.0.1:3000; Hopwire only forwards to loopback addresses.'
@@ -237,9 +248,17 @@ function validate(value: unknown, ordered: unknown): HopwireConfig {
     let team = false
     let allowAgents = false
     let relay = false
+    let shareLogs = false
     if (root.p2p !== undefined) {
-        const p2p = mapping(root.p2p, ['p2p'], ['share', 'allow', 'team', 'allowAgents', 'relay'], 'p2p')
+        const p2p = mapping(root.p2p, ['p2p'], ['share', 'allow', 'team', 'allowAgents', 'relay', 'shareLogs'], 'p2p')
         share = boolean(p2p.share, ['p2p', 'share'])
+        shareLogs = boolean(p2p.shareLogs, ['p2p', 'shareLogs'])
+        if (shareLogs && !share) {
+            throw new Problem(
+                ['p2p', 'shareLogs'],
+                'needs p2p.share: true; it lets teammates who watch the shared log see the entries of the log files.'
+            )
+        }
         team = boolean(p2p.team, ['p2p', 'team'])
         allowAgents = boolean(p2p.allowAgents, ['p2p', 'allowAgents'])
         relay = boolean(p2p.relay, ['p2p', 'relay'])
@@ -322,13 +341,22 @@ function validate(value: unknown, ordered: unknown): HopwireConfig {
         )
     }
 
+    if (shareLogs && services.every((service) => service.logs.length === 0)) {
+        throw new Problem(
+            ['p2p', 'shareLogs'],
+            'needs a service with logs; name the log files to share under services.<name>.logs.'
+        )
+    }
+
     const agent = root.agent === undefined ? null : boolean(root.agent, ['agent'])
     let captureWebSocket = true
+    let logRequestId = false
     if (root.capture !== undefined) {
-        const capture = mapping(root.capture, ['capture'], ['websocket'], 'capture')
+        const capture = mapping(root.capture, ['capture'], ['websocket', 'logRequestId'], 'capture')
         if (capture.websocket !== undefined) {
             captureWebSocket = boolean(capture.websocket, ['capture', 'websocket'])
         }
+        logRequestId = boolean(capture.logRequestId, ['capture', 'logRequestId'])
     }
 
     return {
@@ -342,6 +370,8 @@ function validate(value: unknown, ordered: unknown): HopwireConfig {
         relay,
         agent,
         captureWebSocket,
+        logRequestId,
+        shareLogs,
         services,
     }
 }
@@ -422,7 +452,58 @@ function validateService(name: string, value: unknown): ServiceConfig {
         }
     }
 
-    return { name, local, public: boolean(service.public, [...path, 'public']), subdomain, basicAuth }
+    return {
+        name,
+        local,
+        public: boolean(service.public, [...path, 'public']),
+        subdomain,
+        basicAuth,
+        logs: validateLogs(service.logs, [...path, 'logs']),
+    }
+}
+
+const LOG_PATH_RULE =
+    'must be the path of a log file, relative to the folder of this file or absolute, with a * at most in the file name.'
+
+/** services.<name>.logs: a list of paths, or of mappings with path and name. */
+function validateLogs(value: unknown, at: Path): Array<{ path: string; name: string }> {
+    if (value === undefined) {
+        return []
+    }
+    if (!Array.isArray(value)) {
+        throw new Problem(at, 'must be a list of log files, each a path or a mapping with path and name.')
+    }
+    const logs: Array<{ path: string; name: string }> = []
+    for (const [index, item] of (value as unknown[]).entries()) {
+        let file: unknown = item
+        let name: unknown
+        if (isMapping(item)) {
+            const log = mapping(item, [...at, index], ['path', 'name'], 'a log file')
+            file = log.path
+            name = log.name
+        }
+        if (typeof file !== 'string' || file === '' || printable(file) !== file || path.dirname(file).includes('*')) {
+            throw new Problem(isMapping(item) ? [...at, index, 'path'] : [...at, index], LOG_PATH_RULE)
+        }
+        if (
+            name !== undefined &&
+            (typeof name !== 'string' || name === '' || name.length > 255 || printable(name) !== name)
+        ) {
+            throw new Problem(
+                [...at, index, 'name'],
+                'must be a name of 1 to 255 characters without control characters.'
+            )
+        }
+        const named = typeof name === 'string' ? name : defaultLogName(file)
+        if (logs.some((log) => log.name === named)) {
+            throw new Problem(
+                [...at, index],
+                `is named ${printable(named)} like another log file of this service; give it a name of its own with name:.`
+            )
+        }
+        logs.push({ path: file, name: named })
+    }
+    return logs
 }
 
 function isMapping(value: unknown): value is Record<string, unknown> {

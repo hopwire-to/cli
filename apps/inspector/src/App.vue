@@ -4,8 +4,10 @@ import ConnectingState from './components/ConnectingState.vue'
 import EmptyState from './components/EmptyState.vue'
 import ExchangeDetail from './components/ExchangeDetail.vue'
 import ExchangeList from './components/ExchangeList.vue'
+import LogPane from './components/LogPane.vue'
 import StatusBar from './components/StatusBar.vue'
 import { useTraffic } from './composables/useTraffic'
+import { itemsOf, type LogItem } from './lib/log-entries'
 import { recordKey, serviceNames } from './lib/records'
 import { sessionKey } from './lib/ws-messages'
 
@@ -24,7 +26,12 @@ const {
     wsSessions,
     wsFailures,
     loadWsMessages,
+    logs,
+    logsOmitted,
+    loadExchangeLogs,
 } = useTraffic()
+
+const logsOpen = ref(false)
 
 /** The selected block by its place in its log (recordKey): the writer of a log chooses its ids, and can repeat one */
 const selectedKey = ref<string | null>(null)
@@ -54,6 +61,20 @@ const wsFailure = computed(() =>
     selectedSession.value === null ? null : (wsFailures.value.get(selectedSession.value) ?? null)
 )
 
+const selectedLogs = computed(() =>
+    selected.value === null ? [] : itemsOf(logs.value, selected.value.origin, selected.value.exchange.id)
+)
+
+/** An entry clicked in the log pane opens the request it is linked to, in its own log. */
+function selectLogged(item: LogItem): void {
+    const found = records.value.find(
+        (record) => record.origin === item.origin && item.entry.exchangeIds.includes(record.exchange.id)
+    )
+    if (found !== undefined) {
+        selectedKey.value = recordKey(found)
+    }
+}
+
 const originalLoaded = computed(() => {
     const original = selected.value?.exchange.replayOf
     return original !== undefined && records.value.some((record) => record.exchange.id === original)
@@ -64,7 +85,13 @@ onMounted(start)
 
 <template>
     <div class="flex h-dvh flex-col bg-ground text-ink">
-        <StatusBar :status="status" :stream="stream" />
+        <StatusBar
+            :status="status"
+            :stream="stream"
+            :log-count="logs.length"
+            :logs-open="logsOpen"
+            @toggle-logs="logsOpen = !logsOpen"
+        />
 
         <p v-if="problem" class="border-b border-hairline bg-err-bg px-4 py-2 text-sm text-err-fg" role="alert">
             {{ problem }}
@@ -101,8 +128,10 @@ onMounted(start)
                         :replay="replay"
                         :ws-blocks="wsBlocks"
                         :ws-failure="wsFailure"
+                        :logs="selectedLogs"
                         @select="selectById"
                         @load-messages="loadWsMessages"
+                        @load-logs="loadExchangeLogs"
                     />
                     <div v-else class="flex h-full items-center justify-center p-8 text-sm text-muted">
                         Select a request to see its headers and body.
@@ -110,5 +139,10 @@ onMounted(start)
                 </section>
             </div>
         </main>
+
+        <!-- Phase 15: every entry of the followed log files, below the one Traffic screen -->
+        <div v-if="logsOpen" id="log-pane" class="h-2/5 min-h-0 shrink-0 border-t border-hairline">
+            <LogPane :items="logs" :omitted="logsOmitted" @select="selectLogged" />
+        </div>
     </div>
 </template>

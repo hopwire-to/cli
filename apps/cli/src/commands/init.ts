@@ -150,7 +150,7 @@ async function fromFlags(flags: InitFlags, dataDir: string): Promise<TemplateAns
                 `--service ${printable(name)} needs a port or an http URL on this machine without a path, for example ${printable(name)}=3000 or ${printable(name)}=http://127.0.0.1:3000`
             )
         }
-        return { name, local, public: false, subdomain: null }
+        return { name, local, public: false, subdomain: null, logs: [] }
     })
     const byName = new Map<string, TemplateService>()
     for (const service of services) {
@@ -229,6 +229,7 @@ async function fromFlags(flags: InitFlags, dataDir: string): Promise<TemplateAns
         share: flags.share,
         team: flags.team,
         allowAgents: flags.allowAgents,
+        shareLogs: false,
     }
 }
 
@@ -301,7 +302,7 @@ async function interview(options: InitOptions): Promise<TemplateAnswers> {
             )
         }
 
-        const service: TemplateService = { name, local, public: false, subdomain: null }
+        const service: TemplateService = { name, local, public: false, subdomain: null, logs: [] }
         if (typeof urls === 'object') {
             service.public = await yesNo('Serve it under a public URL?')
             if (service.public) {
@@ -326,15 +327,41 @@ async function interview(options: InitOptions): Promise<TemplateAnswers> {
             say(urls === 'logged-out' ? PUBLIC_NEEDS_LOGIN : NO_EDGE)
             toldAboutPublic = true
         }
+
+        // Phase 15: nothing is followed that was not named here
+        for (;;) {
+            const suggested = services.length === 0 && (await present(path.join(options.cwd, LARAVEL_LOG)))
+            const answer = await question(
+                'Log file to show next to the traffic (empty for none)',
+                suggested ? LARAVEL_LOG : null
+            )
+            if (answer === '') {
+                break
+            }
+            if (printable(answer) !== answer || path.dirname(answer).includes('*')) {
+                say('Give the path of a log file, with a * at most in the file name, or nothing.')
+                continue
+            }
+            // In the file the path is relative to its folder
+            const absolute = path.resolve(options.cwd, answer)
+            const relative = path.relative(path.dirname(options.file), absolute)
+            service.logs.push(path.isAbsolute(answer) || relative.startsWith('..') ? absolute : relative)
+            break
+        }
         services.push(service)
     } while (await yesNo('Another service?'))
 
     const share = await yesNo('Share with teammates over P2P (hopwire watch, hopwire connect)?')
     let team = false
     let allowAgents = false
+    let shareLogs = false
     if (share) {
         if (urls !== 'logged-out') {
             team = await yesNo("Only machines of your organisation's members (Team plan)?")
+        }
+        if (services.some((service) => service.logs.length > 0)) {
+            say("Logs often hold secrets and other people's data.")
+            shareLogs = await yesNo('Show the log entries to teammates who watch too?')
         }
         say("What a teammate's coding agent reads goes to its model provider.")
         allowAgents = await yesNo("Let teammates' coding agents read what is captured?")
@@ -348,8 +375,12 @@ async function interview(options: InitOptions): Promise<TemplateAnswers> {
         share,
         team,
         allowAgents,
+        shareLogs,
     }
 }
+
+/** The log file `hopwire init` suggests when the working directory has it. */
+const LARAVEL_LOG = 'storage/logs/laravel.log'
 
 // --- The port suggestion ---
 

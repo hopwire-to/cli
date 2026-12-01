@@ -1,3 +1,4 @@
+import path from 'node:path'
 import type { CapturedExchange, MeteredSnapshot, UsageMeter, UsageSnapshot } from '@hopwire/protocol'
 import type { TeamEvent } from './team-keys.js'
 
@@ -92,6 +93,40 @@ export function shareNotice(allowed: ShareAccess, restrictWith = '--allow <pubke
 /** The line of a tunnel shared with --allow-agents (decision 140): what a teammate's agent may read from now on. */
 export const AGENTS_ALLOWED_LINE =
     'Agents       Teammates who watch this log can let their coding agents read the exchanges captured from now on (hopwire watch --agent); what an agent reads goes to its model provider. Exchanges captured before, or after a start without it, stay closed to agents.'
+
+/** A followed log file as the lines of the start show it (phase 15). */
+export interface LogLineInput {
+    serviceName: string
+    name: string
+    path: string
+    waiting: boolean
+}
+
+/**
+ * The lines of the start about followed log files: one per file, and a notice when their entries are shared with
+ * teammates (--share-logs). A path is shown relative to the working directory when it lies below it.
+ */
+export function logLines(logs: readonly LogLineInput[], shared: boolean, cwd: string, services = 1): string[] {
+    const lines = logs.map((log) => {
+        const relative = path.relative(cwd, log.path)
+        const shown = relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : log.path
+        const owner = services > 1 ? `${printable(log.serviceName)}/` : ''
+        return `Logs         ${owner}${printable(log.name)}  ${printable(shown)}${log.waiting ? ' (waiting for the file)' : ''}`
+    })
+    if (shared && logs.length > 0) {
+        const files = [...new Set(logs.map((log) => printable(path.basename(log.path))))]
+        const named = files.length === 1 ? files[0] : `${files.slice(0, -1).join(', ')} and ${files[files.length - 1]}`
+        lines.push(
+            `Notice       Teammates who watch this log see new entries of ${named}. Logs often hold secrets and other people's data.`
+        )
+    }
+    return lines
+}
+
+/** One line about a followed log file during the run: gone, unreadable, a limit reached. */
+export function formatLogNotice(serviceName: string, line: string, services = 1): string {
+    return `Logs         ${services > 1 ? `${printable(serviceName)}/` : ''}${printable(line)}`
+}
 
 /** One line for a change of the list of a tunnel shared with --team. */
 export function formatTeamEvent(event: TeamEvent, organisation: string): string {

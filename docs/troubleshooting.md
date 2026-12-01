@@ -49,6 +49,12 @@ Codes in brackets such as `(ECONNREFUSED)`, `(ENOTFOUND)` or `(TIMEOUT)` are the
 | `--subdomain only works together with --public` | A subdomain without a public URL. | Add `--public`. |
 | `--subdomain must be 3 to 63 lowercase letters, digits or hyphens, must not start or end with a hyphen, must not start with t- and must not be a reserved name such as www or api` | The name breaks the rule. Reserved names are `www`, `api`, `app`, `edge`, `admin`, `mail`, `status`, `docs` and `hopwire`; names that start with `t-` are the fixed URLs of organisations and the random names of a local edge. | Pick another name. |
 | `--name must be a service name of 1 to 255 bytes without control characters` | Empty name, too long, or with control characters. | Use a plain name: `--name api`. |
+| `--log needs the path of a log file` | `--log` with an empty value. | `--log storage/logs/laravel.log` |
+| `--log takes a * only in the file name, not in a directory of the path` | A `*` in a directory, for example `storage/*/laravel.log`. | Put the `*` in the file name only: `storage/logs/laravel-*.log`. |
+| `Two --log files are both named <name>; give them names of their own under logs: in hopwire.yaml` | Two files with the same file name, such as `api/storage/logs/laravel.log` and `web/storage/logs/laravel.log`. | Name them with `name:` under `logs:` in `hopwire.yaml`. |
+| `--share-logs only works together with --share` | Sharing log entries without sharing. | Add `--share`, or leave `--share-logs` out to keep the entries on this machine. |
+| `--share-logs only works together with --log <path>` | Nothing to share. | Add `--log <path>`. |
+| `--log-request-id only works together with --log <path>` | The header is only of use with a followed log. | Add `--log <path>`. |
 
 ### `hopwire connect` and `hopwire watch`
 
@@ -60,6 +66,7 @@ Codes in brackets such as `(ECONNREFUSED)`, `(ENOTFOUND)` or `(TIMEOUT)` are the
 | `--port must be a port number between 0 and 65535` | Bad value. | Use a port, or `0`. |
 | `--service must name a service (at most 255 bytes)` | Empty or too long. | Use the name your teammate started the service with. |
 | `--replay-target must be an http URL on this machine without a path, for example http://127.0.0.1:3000` | The target is not `http://` on `127.x.x.x`, `localhost` or `[::1]`, or it has a path, a query or credentials. | `--replay-target http://127.0.0.1:3000` |
+| `--log of hopwire watch only works together with --replay-target: it shows the entries of your replays` | `--log` on `watch` follows your own service's log, which only your replays write to. | Add `--replay-target <url>`. |
 
 ### `hopwire up`
 
@@ -103,6 +110,12 @@ With `hopwire up` a taken entry port is not an error: the service gets a free po
 |---|---|---|
 | `Could not write to the traffic log; the request was still forwarded` | The exchange was answered but could not be appended to the log (disk full, directory gone). | Check the disk and the data directory. The request itself went through. |
 | `Could not write to the traffic log; the replay was still sent` | Same, for a replay from `hopwire watch`. | Same. |
+| `Logs         laravel  storage/logs/laravel.log (waiting for the file)` | Start-up line, not an error: the file of `--log` does not exist yet. It is read from its start once it appears. | Check the path if the service should already have written it. A path is resolved against the working directory (`hopwire up`: the folder of `hopwire.yaml`). |
+| `Logs         laravel: the file is gone; waiting for it to come back` | The followed file was deleted or moved away and nothing took its place. Following goes on when it is back. | None, or check what removed it. |
+| `Logs         laravel: cannot be read (<code>); it is not followed until it is replaced` | No read permission (`EACCES`), or another error of the system. Hopwire says so once and does not retry in a loop. | Fix the permissions, or restart the tunnel. |
+| `Logs         laravel: is not a regular file; it is not followed` | The path is a directory or a device. | Name a file. |
+| `Logs         laravel: more than 200 entries in one second; the rest of such a second is counted, not captured` | The service writes more than 200 entries a second to the file. The rest of each such second is counted, and the inspector shows how many were left out. Said once per file. | Lower the log level, or accept the gaps. |
+| `Logs         laravel: 10 MB captured in this run; further entries are counted, not captured` | A file is captured up to 10 MB per run. | Restart the tunnel to capture again. |
 
 ## Public mode: `--public` and public services of `hopwire up`
 
@@ -246,7 +259,7 @@ Nothing is started from a file that is not exactly what the format allows. The s
 | `<file> is not valid YAML: <what> at line <n>, column <n>; correct the file and start again.` | A syntax error, also a key given twice. Lines of the file are never repeated in the message, because they may hold a password. | Fix the line the message points to. Indent with spaces. |
 | `<file> is not valid YAML: an alias (*name) has no anchor, or aliases are nested too deep; correct the file and start again.` | A broken YAML alias. | Remove or define the anchor. |
 | `<file> is empty; it needs "version: 1" and at least one service.` | Nothing in the file but comments or whitespace. | See the minimal file below. |
-| `<file> must be a mapping with the keys version, inspector, edge, controlPlane, p2p and services.` | The top level is a list or a plain value. | Start with `version: 1`. |
+| `<file> must be a mapping with the keys version, inspector, agent, capture, edge, controlPlane, p2p and services.` | The top level is a list or a plain value. | Start with `version: 1`. |
 
 ### Fields
 
@@ -254,7 +267,7 @@ Nothing is started from a file that is not exactly what the format allows. The s
 |---|---|---|
 | `version is missing; add "version: 1" to the file.` | No `version`. | Add it. |
 | `version must be 1, the only version of the format this tunnel reads.` | Another value, also `"1"` in quotes. | `version: 1` |
-| `<key> is not a key Hopwire knows; <section> takes <keys>.` | A misspelt or unknown key. The top level takes `version`, `inspector`, `edge`, `controlPlane`, `p2p` and `services`; a service takes `local`, `public`, `subdomain` and `auth`. | Correct or remove the key. |
+| `<key> is not a key Hopwire knows; <section> takes <keys>.` | A misspelt or unknown key. The top level takes `version`, `inspector`, `agent`, `capture`, `edge`, `controlPlane`, `p2p` and `services`; a service takes `local`, `public`, `subdomain`, `auth` and `logs`. | Correct or remove the key. |
 | `<path> must be a mapping with the key <key>.` / `... with the keys <keys>.` | A section holds a plain value or a list, for example `edge: ws://127.0.0.1:8787` instead of `edge:` with `url:` under it. | Nest the keys as the message lists them. |
 | `inspector.port must be a port number between 0 and 65535 (0 picks a free one).` | Not a whole number in range, or a number in quotes. | `port: 4040` |
 | `edge.url must be a ws:// or wss:// URL without a path, for example wss://edge.hwr.sh or ws://127.0.0.1:8787 for a local edge.` | Not a WebSocket URL, or with a path. | Use the origin only. |
@@ -277,6 +290,11 @@ Nothing is started from a file that is not exactly what the format allows. The s
 | `services.<name>.subdomain must be 3 to 63 lowercase letters, digits or hyphens, must not start or end with a hyphen, must not start with t- and must not be a reserved name such as www or api.` | The name breaks the rule. | Pick another, or remove it to use the fixed URL of your organisation (a random t- name with the dev token). |
 | `services.<name>.subdomain is also the subdomain of the service <other>; a subdomain serves one service, so give each its own.` | Two public services with the same subdomain. | Change one. |
 | `services.<name>.auth.basic must be user:password with a user that contains no colon, a password, no control characters and at most 512 bytes.` | No colon, an empty user or password, or too long. The value is never repeated in the message. | `basic: demo:change-me` |
+| `services.<name>.logs must be a list of log files, each a path or a mapping with path and name.` | A single path instead of a list. | Write each file on a `- ` line. |
+| `services.<name>.logs[<n>] must be the path of a log file, relative to the folder of this file or absolute, with a * at most in the file name.` | An empty path, or a `*` in a directory. | Put the `*` in the file name only. |
+| `services.<name>.logs[<n>] is named <name> like another log file of this service; give it a name of its own with name:.` | Two files with the same name. | Add `name:` to one of them. |
+| `p2p.shareLogs needs p2p.share: true; it lets teammates who watch the shared log see the entries of the log files.` | `shareLogs` without sharing. | Add `share: true`, or remove `shareLogs`. |
+| `p2p.shareLogs needs a service with logs; name the log files to share under services.<name>.logs.` | No service has `logs`. | Add `logs:` to a service. |
 
 A minimal file that starts:
 
@@ -450,4 +468,5 @@ If you call the API yourself, errors are JSON: `{ "error": "<code>", "message": 
 - **Old requests show up after a restart.** The traffic log belongs to the data directory and is kept across runs. With `--share` the whole log is shared, earlier runs included; the `Notice` line says so.
 - **Anyone can connect to my shared tunnel.** Without `--allow` or `p2p.allow`, anyone with the log key can read the log and anyone with the peer key can reach the service. The peer key is not a secret. Restrict both with `--allow <pubkey>`.
 - **The public URL changed.** A logged-in tunnel without `--subdomain` or `subdomain:` is served under the fixed `t-` URL of its organisation, the same on every start. It differs when the API token acts in another organisation, or when the tunnel runs with `HOPWIRE_DEV_TOKEN` on a local edge, which makes up a new random `t-` name per start.
+- **A log file shows no entries.** Only entries written after the tunnel started are read. A path with `*` takes the newest matching file by modification time; a `*` in a directory is refused. An entry is linked to a request only when it was written while the request was in flight (or within 250 ms after it); entries of queue workers and the scheduler are only in the log pane.
 - **Nothing shows up in the inspector.** Send requests to the entry point (`Forwarding` line, default `http://127.0.0.1:4041`), not to the service itself. Only what passes through Hopwire is recorded.

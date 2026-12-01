@@ -4,6 +4,8 @@ Hopwire is a Layer 7 HTTP and webhook gateway for developers. It records every r
 
 Private mode: No account, no servers of ours, end-to-end encrypted between you and the teammates you choose.
 
+With `--log <path>` Hopwire also shows the new entries of the service's own log file (for example `storage/logs/laravel.log`) next to the request they were written during. They stay on your machine, and the edge never sees them. With `--share-logs`, teammates also see new entries of the log files you name.
+
 ## Pages
 
 | Page | What it covers |
@@ -11,10 +13,10 @@ Private mode: No account, no servers of ours, end-to-end encrypted between you a
 | [Getting started](./getting-started.md) | Install, start a first tunnel, send a request, open the inspector |
 | [CLI reference](./cli-reference.md) | Every command, option, environment variable, output line and exit code |
 | [hopwire.yaml](./hopwire-yaml.md) | The project config of `hopwire up`: every field, its rule and its error message |
-| [Inspector](./inspector.md) | The local web UI and its API: list, filters, Replay, Edit & Replay, watch mode |
+| [Inspector](./inspector.md) | The local web UI and its API: list, filters, Replay, Edit & Replay, watch mode, application logs |
 | [Coding agents](./coding-agents.md) | `hopwire mcp`: let Claude Code, Cursor or Codex find, read and replay captured requests |
 | [For AI assistants](./ai-setup.md) | A factsheet to hand to an AI assistant: what Hopwire is, which command fits which goal, setup, and the rules to follow |
-| [Private mode](./private-mode.md) | `--share`, `--allow`, `hopwire id`, `hopwire connect`, `hopwire watch`, what others can see |
+| [Private mode](./private-mode.md) | `--share`, `--allow`, `--share-logs`, `hopwire id`, `hopwire connect`, `hopwire watch`, what others can see |
 | [Public mode](./public-mode.md) | Login, `--public`, subdomains, Basic Auth, the edge, headers, timeouts, WebSockets, error answers |
 | [Security and privacy](./security-and-privacy.md) | What is stored where, what the edge and the control plane see and log, threat model |
 | [Troubleshooting](./troubleshooting.md) | Every message of the CLI, the edge and the inspector, with cause and fix |

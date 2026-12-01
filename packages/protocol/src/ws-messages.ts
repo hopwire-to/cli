@@ -1,5 +1,6 @@
 import { CAPTURED_ID_MAX_LENGTH, isBase64, type CapturedExchange } from './exchange.js'
 import { WS_CLOSE_REASON_MAX_BYTES } from './websocket.js'
+import type { CapturedLogEntries } from './log-entries.js'
 
 /**
  * Recorded WebSocket messages (phase 11, spec decision 135). The handshake of a WebSocket stays one exchange with
@@ -68,7 +69,7 @@ export interface CapturedWsMessages {
 }
 
 /** What a block of a traffic log can be. */
-export type LogBlock = CapturedExchange | CapturedWsMessages
+export type LogBlock = CapturedExchange | CapturedWsMessages | CapturedLogEntries
 
 const MESSAGE_BASE64_MAX_LENGTH = 4 * Math.ceil(WS_MESSAGE_CAPTURE_LIMIT_BYTES / 3)
 /**

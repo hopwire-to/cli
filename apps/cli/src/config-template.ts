@@ -17,6 +17,8 @@ export interface TemplateService {
     public: boolean
     /** Only for a public service; null serves the fixed URL of the organisation */
     subdomain: string | null
+    /** Log files whose new entries are shown next to the traffic, relative to the folder of the file (phase 15) */
+    logs: string[]
 }
 
 export interface TemplateAnswers {
@@ -30,6 +32,8 @@ export interface TemplateAnswers {
     team: boolean
     /** Needs share */
     allowAgents: boolean
+    /** Needs share and a service with logs */
+    shareLogs: boolean
 }
 
 const INDENT = '    '
@@ -56,6 +60,9 @@ export function renderConfig(answers: TemplateAnswers): string {
         '# 2 MB or 10,000 messages per WebSocket). Uncomment to record the handshake only, as --no-ws-capture does.',
         '# capture:',
         '#     websocket: false',
+        '#     # Every request forwarded to a service carries X-Hopwire-Exchange-Id; a service that writes it into its',
+        '#     # log (Log::withContext in Laravel) gets exact links between its log entries and the requests.',
+        '#     logRequestId: true',
         '',
     ]
 
@@ -113,6 +120,9 @@ export function renderConfig(answers: TemplateAnswers): string {
         `${INDENT}# With share: the coding agents of teammates who watch the log (\`hopwire watch --agent\`) may read the`,
         `${INDENT}# exchanges captured from now on. What an agent reads goes to its model provider.`,
         answers.allowAgents ? `${INDENT}allowAgents: true` : `${INDENT}# allowAgents: true`,
+        `${INDENT}# With share: teammates who watch the log also see the new entries of the services' log files (logs:).`,
+        `${INDENT}# Logs often hold secrets and other people's data; their coding agents read them only with allowAgents.`,
+        answers.shareLogs ? `${INDENT}shareLogs: true` : `${INDENT}# shareLogs: true`,
         '',
         '# One entry per local service; the name shows in the inspector and is what a teammate passes to --service.',
         '# Every service gets a loopback entry point, counted up from 4041 in the order of this file (the port of the',
@@ -129,6 +139,19 @@ export function renderConfig(answers: TemplateAnswers): string {
             `${INDENT}${INDENT}# An http URL on this machine without a path.`
         )
         lines.push(`${INDENT}${INDENT}local: ${service.local.origin}`)
+        lines.push(
+            `${INDENT}${INDENT}# Log files whose new entries are shown next to the traffic, linked to the requests they were written`,
+            `${INDENT}${INDENT}# during (nothing written before the start is read). Relative to this file; a * in the file name follows`,
+            `${INDENT}${INDENT}# the newest match. They stay on this machine unless p2p.shareLogs.`
+        )
+        if (service.logs.length > 0) {
+            lines.push(
+                `${INDENT}${INDENT}logs:`,
+                ...service.logs.map((log) => `${INDENT}${INDENT}${INDENT}- ${JSON.stringify(log)}`)
+            )
+        } else {
+            lines.push(`${INDENT}${INDENT}# logs:`, `${INDENT}${INDENT}#     - storage/logs/laravel.log`)
+        }
         if (!service.public) {
             return
         }
