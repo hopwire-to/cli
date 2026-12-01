@@ -91,7 +91,7 @@ export interface ServeOptions {
     /** A change of the list of the team */
     onTeamEvent?: (event: TeamEvent, organisation: string) => void
     /**
-     * --relay (needs --team): teammates without a direct connection reach the shared services and the log through
+     * --relay (turns on --team): teammates without a direct connection reach the shared services and the log through
      * the relay of the edge of the account, end-to-end encrypted
      */
     relay?: RelayOption

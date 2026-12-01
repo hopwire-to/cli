@@ -49,7 +49,7 @@ export interface UpCommandOptions {
     connectTokens?: ConnectTokenSource
     /** With p2p.team: the control plane of the account, which names the keys of the team */
     team?: TeamKeySource
-    /** With p2p.relay (needs p2p.team): teammates without a direct connection come in through the relay of the edge */
+    /** With p2p.relay (turns on p2p.team): teammates without a direct connection come in through the relay of the edge */
     relay?: RelayOption
     /** Bootstrap nodes of the DHT to join with p2p.share; undefined is the public DHT */
     bootstrap?: BootstrapNode[]

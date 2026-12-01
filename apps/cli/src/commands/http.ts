@@ -52,7 +52,7 @@ export interface HttpCommandOptions {
     allow?: readonly string[]
     /** --team: only machines of the members of the user's organisation may connect and watch; needs --share */
     team?: TeamKeySource
-    /** --relay (needs --team): teammates without a direct connection come in through the relay of the edge */
+    /** --relay (turns on --team): teammates without a direct connection come in through the relay of the edge */
     relay?: RelayOption
     /** Bootstrap nodes of the DHT to join with --share; undefined is the public DHT */
     bootstrap?: BootstrapNode[]

@@ -26,7 +26,7 @@ import { proxiedConnection, proxyFor, throughProxy } from './outbound-proxy.js'
  * DHT path (@hyperswarm/secret-stream, the same key pairs), so the edge passes on bytes it cannot read, and whoever
  * gets in is decided by the sharer on the peer's public key, as on the DHT path.
  *
- * This is the only module that opens a relay socket. It is loaded only for --relay, which needs --team: without it
+ * This is the only module that opens a relay socket. It is loaded only for --relay, which turns on --team: without it
  * private mode never contacts the edge.
  */
 

@@ -39,7 +39,7 @@ Private mode never contacts the edge or the control plane. A login stored on the
 There are two exceptions, both on the Team plan and only when you ask for them:
 
 - [`--team`](#share-with-your-team-only---team) asks the control plane of your account for the keys of your team's machines. Your traffic still passes no server.
-- [`--relay`](#through-the-relay-of-the-edge---relay) (needs `--team`) lets a connection that cannot be made directly go through the edge of your account, end-to-end encrypted. Direct P2P is always tried first. A connection that goes through the relay says so on its first line:
+- [`--relay`](#through-the-relay-of-the-edge---relay) (turns on `--team`) lets a connection that cannot be made directly go through the edge of your account, end-to-end encrypted. Direct P2P is always tried first. A connection that goes through the relay says so on its first line:
 
 ```text
 Mode         private, relayed (P2P with your team through the relay of the Hopwire edge: end-to-end encrypted, the edge passes on bytes it cannot read; the control plane of your account names the keys of the team)
@@ -539,12 +539,12 @@ Over a limit the connection is closed and the CLI prints a line that starts with
 
 What it needs and what it does not do:
 
-- `--relay` without `--team` is refused: `--relay only works together with --team: the relay of the edge (Team plan) only pairs machines of one organisation`.
+- `--relay` turns on `--team`, because the relay of the edge only pairs machines of one organisation: `--share --relay` is the same as `--share --team --relay`. `hopwire http --relay` without `--share`, and `--relay` together with `--allow`, are refused.
 - Another plan gets the sentence of the control plane, ending in `(team_plan_required)`.
 - What the edge sees of a relayed connection: the IP addresses, your organisation, the public keys and topics (the discovery key of the log, never the log key), byte counts and timing. It never sees content and stores none of it.
 - Without `--relay` nothing changes: no relay socket is opened, and a connection that cannot be made directly fails as described above.
 
-In `hopwire.yaml` the same is `p2p.relay: true` next to `p2p.team: true`, see [hopwire.yaml](./hopwire-yaml.md).
+In `hopwire.yaml` the same is `p2p.relay: true` (which turns on `p2p.team`), see [hopwire.yaml](./hopwire-yaml.md).
 
 ## Sharing from `hopwire.yaml`
 

@@ -42,7 +42,7 @@ export interface WatchCommandOptions {
      */
     team?: TeamKeySource
     /**
-     * --relay (needs --team): when no direct connection to the sharer comes about, go through the relay of the edge
+     * --relay (turns on --team): when no direct connection to the sharer comes about, go through the relay of the edge
      * of the account, end-to-end encrypted
      */
     relay?: RelayOption

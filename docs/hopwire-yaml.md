@@ -76,7 +76,7 @@ p2p:
     allow:            # optional
         - <public key>
     team: false       # optional, instead of allow
-    relay: false      # optional, needs team
+    relay: false      # optional, turns on team
     allowAgents: false  # optional
     shareLogs: false  # optional, needs share and a service with logs
 services:             # required, at least one
@@ -301,15 +301,16 @@ The list is validated whether or not `p2p.share` is `true`, and only has an effe
 
 `true` lets teammates whose network allows no direct P2P connection (UDP blocked, or both sides behind a strict NAT) come in through the relay of your account's edge. It is `--relay` of `hopwire http`, see [Private mode](./private-mode.md#through-the-relay-of-the-edge---relay).
 
-- It needs `p2p.team: true`, and with it the Team plan and `hopwire login`. The relay only pairs machines of one organisation.
+- It turns on `p2p.team`, so it needs the Team plan and `hopwire login`: the relay only pairs machines of one organisation. Writing `p2p.team: true` as well is not needed. It needs `p2p.share: true` and cannot be combined with `p2p.allow`.
 - Direct P2P keeps working next to it. A connection that comes in through the relay is end-to-end encrypted between the two machines; the edge passes on bytes it cannot read and sees addresses, your organisation, keys and byte counts, never content.
 - `hopwire up` gets short-lived relay tokens from the control plane of your account and keeps a WebSocket to the edge of the account open while it runs. The start output has a `Relay` line, and the first relayed connection prints the `Mode         private, relayed (...)` line once.
-- Teammates add `--team --relay` to `hopwire connect` and `hopwire watch`.
+- Teammates add `--relay` to `hopwire connect` and `hopwire watch` (it turns on `--team` there too).
 
 | Problem | Message |
 |---|---|
 | Not `true` or `false` | `hopwire.yaml: p2p.relay must be true or false.` |
-| Without `p2p.team: true` | `hopwire.yaml: p2p.relay needs p2p.team: true; the relay of the edge (Team plan) only pairs machines of one organisation.` |
+| Without `p2p.share: true` | `hopwire.yaml: p2p.relay only works together with p2p.share: true; it lets teammates without a direct connection reach the shared services and the shared log.` |
+| Together with `p2p.allow` | `hopwire.yaml: p2p.allow cannot be combined with p2p.relay: the relay of the edge (Team plan) only pairs machines of one organisation, so p2p.relay shares with your team; remove p2p.allow.` |
 
 ### `p2p.allowAgents`
 

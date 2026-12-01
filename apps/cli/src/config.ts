@@ -52,7 +52,7 @@ export interface HopwireConfig {
     team: boolean
     /** p2p.allowAgents: mark every exchange for teammates' coding agents (decision 140); needs p2p.share */
     allowAgents: boolean
-    /** p2p.relay: teammates without a direct connection come in through the relay of the edge (phase 12); needs p2p.team */
+    /** p2p.relay: teammates without a direct connection come in through the relay of the edge (phase 12); turns on p2p.team */
     relay: boolean
     /** agent in the file: the agent socket for hopwire mcp; null when the file leaves it to the default (on) */
     agent: boolean | null
@@ -262,12 +262,20 @@ function validate(value: unknown, ordered: unknown): HopwireConfig {
         team = boolean(p2p.team, ['p2p', 'team'])
         allowAgents = boolean(p2p.allowAgents, ['p2p', 'allowAgents'])
         relay = boolean(p2p.relay, ['p2p', 'relay'])
-        if (relay && !team) {
+        if (relay && !share) {
             throw new Problem(
                 ['p2p', 'relay'],
-                'needs p2p.team: true; the relay of the edge (Team plan) only pairs machines of one organisation.'
+                'only works together with p2p.share: true; it lets teammates without a direct connection reach the shared services and the shared log.'
             )
         }
+        if (relay && p2p.allow !== undefined) {
+            throw new Problem(
+                ['p2p', 'allow'],
+                'cannot be combined with p2p.relay: the relay of the edge (Team plan) only pairs machines of one organisation, so p2p.relay shares with your team; remove p2p.allow.'
+            )
+        }
+        // The relay only pairs machines of one organisation, so p2p.relay turns on p2p.team
+        team = team || relay
         if (allowAgents && !share) {
             throw new Problem(
                 ['p2p', 'allowAgents'],

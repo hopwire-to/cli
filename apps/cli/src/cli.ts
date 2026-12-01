@@ -41,7 +41,7 @@ const USAGE = `Usage: hopwire <command>
 
 Private mode: no account, no servers of ours, end-to-end encrypted between you and the teammates you choose.
   With --team (Team plan) your account's control plane names who gets in; the traffic stays direct.
-  With --relay as well, a connection that cannot be made directly goes through our edge, end-to-end encrypted.
+  With --relay (turns on --team), a connection that cannot be made directly goes through our edge, end-to-end encrypted.
 Public mode (--public): a public URL for the service through the edge; it needs an account (hopwire login).
 
 Start here:
@@ -86,10 +86,11 @@ Options for http:
                          (Team plan). Needs an account: run hopwire login first. The control plane of the
                          account names the keys of the team and gets the public key of this machine; this is
                          the one thing private mode asks a server. Your traffic still passes none
-  --relay                With --team: teammates whose network allows no direct P2P connection (UDP blocked,
-                         or both sides behind a strict NAT) come in through the relay of your account's edge
-                         on port 443. End-to-end encrypted: the edge passes on bytes it cannot read, and sees
-                         addresses, your organisation, keys and byte counts. Direct P2P is always tried first
+  --relay                With --share, turns on --team: teammates whose network allows no direct P2P connection
+                         (UDP blocked, or both sides behind a strict NAT) come in through the relay of your
+                         account's edge on port 443. End-to-end encrypted: the edge passes on bytes it cannot
+                         read, and sees addresses, your organisation, keys and byte counts. Direct P2P is
+                         always tried first
   --public               Serve the service under a public URL through the edge. Needs an account: run
                          hopwire login first; the edge is the one its control plane names. HOPWIRE_EDGE_URL
                          sets another one. A local edge (ws://127.0.0.1:8787) can be used without an account,
@@ -138,7 +139,7 @@ Options for up:
   --config <path>        The config file (default ${HOPWIRE_YAML_FILE} in the working directory). A public service
                          takes the URL of the edge from edge.url in the file. With controlPlane.url in the file
                          it uses your account (hopwire login), without it the dev token in HOPWIRE_DEV_TOKEN.
-                         p2p.team in the file is --team of http, p2p.relay is --relay
+                         p2p.team in the file is --team of http, p2p.relay is --relay (and turns on p2p.team)
   --no-agent, --agent    As for http, for every service; agent: false in the file turns it off too
   --force                As for http: stop the tunnel that holds the data directory first
 
@@ -167,7 +168,7 @@ Options for connect:
                          service); without it only 127.0.0.1:<port> and localhost:<port>. Can be given several times
   --team                 For a teammate who shares with --team: registers the key of this machine with your
                          organisation (hopwire login first) and connects only to a machine of one of its members
-  --relay                With --team: when no direct connection comes about, go through the relay of your
+  --relay                Turns on --team: when no direct connection comes about, go through the relay of your
                          account's edge (the teammate shares with --relay); end-to-end encrypted
 
 Options for watch:
@@ -176,7 +177,7 @@ Options for watch:
   --inspect <port>       Loopback port of the inspector (default ${INSPECTOR_DEFAULT_PORT}, 0 picks a free one)
   --team                 For a teammate who shares with --team: registers the key of this machine with your
                          organisation (hopwire login first), so the sharer lets it in
-  --relay                With --team: when no direct connection comes about, go through the relay of your
+  --relay                Turns on --team: when no direct connection comes about, go through the relay of your
                          account's edge (the teammate shares with --relay); end-to-end encrypted
   --agent                Let a coding agent on this machine read the exchanges your teammate allowed for
                          agents (they share with --allow-agents) through hopwire mcp; never on without it.
@@ -390,14 +391,14 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         const port = parsePort(values.port, '--port', 0)
         const service = parseService(values.service)
         const allowHosts = (values['allow-host'] ?? []).map(parseAllowedHost)
-        relayNeedsTeam(values)
+        relayImpliesTeam(values)
         return startConnect({
             peerKey,
             port,
             service,
             allowHosts,
             // The account is only read for --team: without it private mode never looks at it
-            team: values.team ? await teamAccess('--team', dataDir) : undefined,
+            team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', dataDir) : undefined,
             relay: values.relay ? await relayAccess('--relay', dataDir) : undefined,
             dataDir,
             print: io.print,
@@ -411,7 +412,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         const logKey = parseKey(rest[0], 'The log key')
         const replayTarget = values['replay-target'] === undefined ? null : parseReplayTarget(values['replay-target'])
         const inspectPort = parsePort(values.inspect ?? String(INSPECTOR_DEFAULT_PORT), '--inspect', 0)
-        relayNeedsTeam(values)
+        relayImpliesTeam(values)
         if (values.log !== undefined && replayTarget === null) {
             throw new UsageError(
                 '--log of hopwire watch only works together with --replay-target: it shows the entries of your replays'
@@ -425,7 +426,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             replayTarget,
             inspectPort,
             // The account is only read for --team: without it private mode never looks at it
-            team: values.team ? await teamAccess('--team', dataDir) : undefined,
+            team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', dataDir) : undefined,
             relay: values.relay ? await relayAccess('--relay', dataDir) : undefined,
             dataDir,
             print: io.print,
@@ -476,6 +477,15 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     if (allow.length > 0 && !values.share) {
         throw new UsageError('--allow only works together with --share')
     }
+    if (values.relay && !values.share) {
+        throw new UsageError('--relay only works together with --share')
+    }
+    if (values.relay && allow.length > 0) {
+        throw new UsageError(
+            '--relay and --allow cannot be combined: the relay of the edge (Team plan) only pairs machines of one organisation, so --relay shares with your team'
+        )
+    }
+    relayImpliesTeam(values)
     if (values.team && !values.share) {
         throw new UsageError('--team only works together with --share')
     }
@@ -492,7 +502,6 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         throw new UsageError('--log-request-id only works together with --log <path>')
     }
     const logs = parseLogs(values.log, io.cwd ?? process.cwd())
-    relayNeedsTeam(values)
     if (values.team && allow.length > 0) {
         throw new UsageError('--team and --allow cannot be combined: with --team the team is the list')
     }
@@ -520,7 +529,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         allowAgents: values['allow-agents'] ?? false,
         allow,
         // The account is only read for --team: without it private mode never looks at it
-        team: values.team ? await teamAccess('--team', dataDir) : undefined,
+        team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', dataDir) : undefined,
         relay: values.relay ? await relayAccess('--relay', dataDir) : undefined,
         bootstrap: values.share ? parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP) : undefined,
         // Edge URL, token and account are only read for --public: private mode never looks at them
@@ -1018,12 +1027,13 @@ async function accountClient(option: string, dataDir: string): Promise<ControlPl
     return createControlPlaneClient({ url: account.controlPlaneUrl, apiToken: account.apiToken })
 }
 
-/** --relay pairs machines of one organisation only, so it needs --team. */
-function relayNeedsTeam(values: { relay?: boolean; team?: boolean }): void {
-    if (values.relay && !values.team) {
-        throw new UsageError(
-            '--relay only works together with --team: the relay of the edge (Team plan) only pairs machines of one organisation'
-        )
+/**
+ * --relay pairs machines of one organisation only, so it turns on --team: giving --team as well is not needed.
+ * Called before anything reads values.team.
+ */
+function relayImpliesTeam(values: { relay?: boolean; team?: boolean }): void {
+    if (values.relay) {
+        values.team = true
     }
 }
 
