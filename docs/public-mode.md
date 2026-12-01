@@ -75,6 +75,7 @@ Logged in    you@example.com at https://hopwire.to
 Organisation Your Name's organisation (free plan); the token acts in this organisation
 Edge         wss://edge.hwr.sh (public tunnels of this account go there)
 Token        stored in /home/you/.hopwire/config.json (readable for this user only)
+Profile      default (current; hopwire profiles lists them, hopwire login --profile <name> adds one)
 ```
 
 What it does:
@@ -92,6 +93,19 @@ What it does:
 - It binds the account to the edge its control plane names (the `Edge` line): public tunnels of this account go there, and need no `HOPWIRE_EDGE_URL`.
 - It writes the token, the URL of the control plane and the edge to `config.json` in the data directory, readable for your user only (mode 0600). The data directory is `~/.hopwire`, or `$HOPWIRE_HOME`, or what you pass with `--data-dir <path>`.
 - The token is never printed, not in errors either.
+
+### More than one organisation
+
+A token acts in one organisation. If you are in several, keep one login per organisation in a named profile:
+
+```sh
+hopwire login --profile acme    # approve it for Acme on the sign-in page
+hopwire profiles                # list the logins on this machine
+hopwire use default             # switch back to your own organisation
+hopwire http 3000 --public --profile acme   # use Acme for one command only
+```
+
+Each profile has its own token, control plane and edge; the machine's identity and traffic log are the same for all. `HOPWIRE_PROFILE` picks a profile like `--profile`. See [Profiles](./cli-reference.md#profiles).
 
 Rules for `--api`:
 
@@ -116,12 +130,12 @@ hopwire logout
 ```
 
 ```text
-Logged out   the token was removed from /home/you/.hopwire/config.json; it stays valid until you revoke it on the API tokens page of the control plane
+Logged out   the token of profile default was removed from /home/you/.hopwire/config.json; it stays valid until you revoke it on the API tokens page of the control plane
 ```
 
 Logout removes the token from this machine and nothing else. It does not contact the control plane. To make the token useless everywhere, revoke it on the API tokens page.
 
-If no token was stored, it says so: `Logged out   no token was stored in <file>`.
+It logs out the current profile, or the one `--profile` names; other profiles keep their logins. If no token was stored, it says so: `Logged out   no token of profile <name> was stored in <file>`.
 
 ## --public
 

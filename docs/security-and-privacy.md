@@ -27,7 +27,7 @@ Everything lives in one data directory: `~/.hopwire`, or `$HOPWIRE_HOME`, or the
 |---|---|---|---|
 | `store/` | The traffic log (a Hypercore in a Corestore) and its key material. In `hopwire watch`, also the copy of the teammate's log. With `--log` without `--share-logs`, also `logs-local`, a core of log entries that is never announced or replicated | directory `0700`, set again on every start | every tunnel, `hopwire watch` |
 | `identity.json` | The Ed25519 key pair of this machine: `publicKey` and `secretKey` as hex | `0600` | `hopwire id`, `--share`, `hopwire connect`, `hopwire watch` |
-| `config.json` | The API token and the URL of the control plane it belongs to | `0600` | `hopwire login` |
+| `config.json` | One login per profile: the API token, the URL of the control plane it belongs to, the bound edge, and the name and plan of its organisation | `0600` | `hopwire login` |
 
 A data directory that has to be created is created with mode `0700`. `identity.json` and `config.json` are written complete or not at all, and their mode is set back to `0600` every time they are read, so a file that was copied or restored with wider permissions is repaired on the next use.
 
@@ -91,7 +91,7 @@ hopwire login
 hopwire logout
 ```
 
-`hopwire logout` removes the token from `config.json` and keeps the URL of the control plane. It contacts nobody, so **the token stays valid until you revoke it on the API tokens page of the control plane**. The output says so.
+`hopwire logout` removes the token of one profile from `config.json` and keeps the URL of the control plane. It contacts nobody, so **the token stays valid until you revoke it on the API tokens page of the control plane**. The output says so.
 
 The token is sent to the control plane it was stored with and to nothing else: `--api` must be `https://` unless the control plane runs on this machine, redirects are not followed, and the edge never receives the API token.
 

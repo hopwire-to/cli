@@ -75,6 +75,26 @@ describe('hopwire doctor', { timeout: 60_000 }, () => {
         )
     })
 
+    it('names the profile once there is more than one, and reports the one --profile names', async () => {
+        await writeAccount(home, { apiToken: apiToken('ada'), controlPlaneUrl: new URL('https://hopwire.example') })
+        await writeAccount(
+            { dataDir: home, profile: 'acme' },
+            { apiToken: apiToken('acme'), controlPlaneUrl: new URL('https://acme.example') },
+            new URL('wss://edge.acme.example')
+        )
+
+        await run(['doctor'], io())
+        expect(line('Account')).toContain(
+            'logged in at https://acme.example, profile acme (2 on this machine), edge wss://edge.acme.example'
+        )
+
+        lines = []
+        await run(['doctor', '--profile', 'default'], io())
+        expect(line('Account')).toContain(
+            'logged in at https://hopwire.example, profile default (2 on this machine), edge not bound yet'
+        )
+    })
+
     it('checks the hopwire.yaml of the working directory the way hopwire up does', async () => {
         await writeFile(
             path.join(dir, 'hopwire.yaml'),

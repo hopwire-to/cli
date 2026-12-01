@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isReservableSubdomain } from '@hopwire/protocol'
-import { boundEdge, readAccount } from '../account.js'
+import { boundEdge, readAccount, type AccountRef } from '../account.js'
 import { renderConfig, type TemplateAnswers, type TemplateService } from '../config-template.js'
 import { isServiceName, parseConfig } from '../config.js'
 import { HopwireError, UsageError, errorCode } from '../errors.js'
@@ -39,6 +39,8 @@ export interface InitOptions {
     /** Where a port is looked for (.env, package.json): the working directory */
     cwd: string
     dataDir: string
+    /** --profile or HOPWIRE_PROFILE: whose edge and control plane a public service takes; null the current one */
+    profile?: string | null
     /** The flags of --yes; null asks on the terminal */
     flags: InitFlags | null
     /** Asks one question on the terminal and resolves with the line typed; undefined when there is no terminal */
@@ -67,7 +69,7 @@ export async function init(options: InitOptions): Promise<void> {
         throw exists(options.shown)
     }
 
-    const answers = options.flags === null ? await interview(options) : await fromFlags(options.flags, options.dataDir)
+    const answers = options.flags === null ? await interview(options) : await fromFlags(options.flags, storeOf(options))
 
     const text = renderConfig(answers)
     // The parser of hopwire up decides; a refusal here is a fault of init and ends with its sentence
@@ -113,15 +115,19 @@ async function present(file: string): Promise<boolean> {
     }
 }
 
+function storeOf(options: InitOptions): AccountRef {
+    return { dataDir: options.dataDir, profile: options.profile ?? null }
+}
+
 /** What the account gives a public service: its edge and its control plane. Null when the machine cannot have one. */
 async function accountUrls(
-    dataDir: string
+    store: AccountRef
 ): Promise<{ edgeUrl: URL; controlPlaneUrl: URL } | 'logged-out' | 'no-edge'> {
-    const account = await readAccount(dataDir)
+    const account = await readAccount(store)
     if (account === null) {
         return 'logged-out'
     }
-    const edgeUrl = await boundEdge(dataDir)
+    const edgeUrl = await boundEdge(store)
     return edgeUrl === null ? 'no-edge' : { edgeUrl, controlPlaneUrl: account.controlPlaneUrl }
 }
 
@@ -130,7 +136,7 @@ const NO_EDGE =
 
 // --- The flags ---
 
-async function fromFlags(flags: InitFlags, dataDir: string): Promise<TemplateAnswers> {
+async function fromFlags(flags: InitFlags, store: AccountRef): Promise<TemplateAnswers> {
     if (flags.services.length === 0) {
         throw new UsageError(
             'hopwire init --yes needs at least one --service name=port, for example --service web=3000'
@@ -205,7 +211,7 @@ async function fromFlags(flags: InitFlags, dataDir: string): Promise<TemplateAns
     let edgeUrl: URL | null = null
     let controlPlaneUrl: URL | null = null
     if (flags.public.length > 0 || flags.team) {
-        const urls = await accountUrls(dataDir)
+        const urls = await accountUrls(store)
         if (urls === 'logged-out') {
             throw new HopwireError(
                 flags.public.length > 0
@@ -269,7 +275,7 @@ async function interview(options: InitOptions): Promise<TemplateAnswers> {
     }
 
     // Read once, before the first question: whether a service can be public at all
-    const urls = await accountUrls(options.dataDir)
+    const urls = await accountUrls(storeOf(options))
     const detected = await detectPort(options.cwd)
 
     const services: TemplateService[] = []

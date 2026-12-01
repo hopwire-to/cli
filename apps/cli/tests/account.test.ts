@@ -7,8 +7,13 @@ import {
     bindEdge,
     isApiToken,
     readAccount,
+    boundEdge,
+    isProfileName,
+    listProfiles,
+    profileName,
     readControlPlaneUrl,
     removeAccount,
+    useProfile,
     writeAccount,
 } from '../src/account.js'
 import { HopwireError } from '../src/errors.js'
@@ -43,8 +48,8 @@ describe('the stored account (config.json)', () => {
         // A data directory that had to be created is the owner's alone
         expect(await mode(dataDir)).toBe(0o700)
         expect(JSON.parse(await readFile(accountFile(dataDir), 'utf8'))).toEqual({
-            apiToken: token,
-            controlPlaneUrl: 'https://app.example.com',
+            currentProfile: 'default',
+            profiles: { default: { apiToken: token, controlPlaneUrl: 'https://app.example.com' } },
         })
         const account = await readAccount(dataDir)
         expect(account?.apiToken).toBe(token)
@@ -94,6 +99,19 @@ describe('the stored account (config.json)', () => {
             'an edge reached unencrypted on another machine',
             `{"apiToken":"${apiToken('x')}","controlPlaneUrl":"https://app.example.com","edgeUrl":"ws://edge.example.com"}`,
         ],
+        ['profiles without a current one', `{"profiles":{"default":{"controlPlaneUrl":"https://app.example.com"}}}`],
+        [
+            'a profile name that is not one',
+            `{"currentProfile":"default","profiles":{"../x":{"controlPlaneUrl":"https://app.example.com"}}}`,
+        ],
+        [
+            'a damaged profile next to a good one',
+            `{"currentProfile":"a","profiles":{"a":{"controlPlaneUrl":"https://app.example.com"},"b":{"apiToken":"secret","controlPlaneUrl":"https://app.example.com"}}}`,
+        ],
+        [
+            'an organisation that is no text',
+            `{"currentProfile":"a","profiles":{"a":{"controlPlaneUrl":"https://app.example.com","organisation":1}}}`,
+        ],
     ])('refuses a file with %s and says what to do', async (_label, content) => {
         await writeFile(accountFile(dir), content)
 
@@ -119,7 +137,8 @@ describe('the stored account (config.json)', () => {
         expect(await readdir(dir)).toEqual(['config.json'])
         expect(await readFile(accountFile(dir), 'utf8')).not.toContain(token)
         expect(JSON.parse(await readFile(accountFile(dir), 'utf8'))).toEqual({
-            controlPlaneUrl: 'https://app.example.com',
+            currentProfile: 'default',
+            profiles: { default: { controlPlaneUrl: 'https://app.example.com' } },
         })
         expect(await mode(accountFile(dir))).toBe(0o600)
         // A second logout finds no token
@@ -133,9 +152,14 @@ describe('the stored account (config.json)', () => {
         expect((await bindEdge(dir, new URL('wss://edge.example.com'))).origin).toBe('wss://edge.example.com')
         expect((await bindEdge(dir, new URL('wss://edge.attacker.example'))).origin).toBe('wss://edge.example.com')
         expect(JSON.parse(await readFile(accountFile(dir), 'utf8'))).toEqual({
-            apiToken: token,
-            controlPlaneUrl: 'https://app.example.com',
-            edgeUrl: 'wss://edge.example.com',
+            currentProfile: 'default',
+            profiles: {
+                default: {
+                    apiToken: token,
+                    controlPlaneUrl: 'https://app.example.com',
+                    edgeUrl: 'wss://edge.example.com',
+                },
+            },
         })
         expect(await mode(accountFile(dir))).toBe(0o600)
 
@@ -165,5 +189,124 @@ describe('the stored account (config.json)', () => {
         expect(isApiToken(`HW_${'a'.repeat(40)}`)).toBe(false)
         expect(isApiToken(`hw_${'a'.repeat(40)}\n`)).toBe(false)
         expect(isApiToken('')).toBe(false)
+    })
+
+    describe('with profiles', () => {
+        const acme = apiToken('acme')
+        const own = apiToken('own')
+        const cp = new URL('https://app.example.com')
+
+        it('reads a config.json of a CLI before profiles as the profile default and rewrites it on the next write', async () => {
+            await writeFile(
+                accountFile(dir),
+                JSON.stringify({ apiToken: own, controlPlaneUrl: cp.origin, edgeUrl: 'wss://edge.example.com' })
+            )
+
+            expect((await readAccount(dir))?.apiToken).toBe(own)
+            expect((await boundEdge(dir))?.origin).toBe('wss://edge.example.com')
+            expect(await profileName(dir)).toBe('default')
+
+            await writeAccount({ dataDir: dir, profile: 'acme' }, { apiToken: acme, controlPlaneUrl: cp })
+
+            expect(JSON.parse(await readFile(accountFile(dir), 'utf8'))).toEqual({
+                currentProfile: 'acme',
+                profiles: {
+                    acme: { apiToken: acme, controlPlaneUrl: cp.origin },
+                    default: { apiToken: own, controlPlaneUrl: cp.origin, edgeUrl: 'wss://edge.example.com' },
+                },
+            })
+            expect(await mode(accountFile(dir))).toBe(0o600)
+        })
+
+        it('keeps a login per profile; a login makes its profile current, a named profile is for one command', async () => {
+            await writeAccount(dir, { apiToken: own, controlPlaneUrl: cp }, null, { organisation: 'Me', plan: 'free' })
+            await writeAccount({ dataDir: dir, profile: 'acme' }, { apiToken: acme, controlPlaneUrl: cp }, null, {
+                organisation: 'Acme GmbH',
+                plan: 'team',
+            })
+
+            expect((await readAccount(dir))?.apiToken).toBe(acme)
+            expect((await readAccount({ dataDir: dir, profile: 'default' }))?.apiToken).toBe(own)
+            expect((await readAccount({ dataDir: dir, profile: null }))?.apiToken).toBe(acme)
+
+            expect(await useProfile(dir, 'default')).toBe(true)
+            expect((await readAccount(dir))?.apiToken).toBe(own)
+            expect(await useProfile(dir, 'missing')).toBe(false)
+
+            const listed = await listProfiles(dir)
+            expect(
+                listed.map(({ name, current, loggedIn, organisation, plan }) => ({
+                    name,
+                    current,
+                    loggedIn,
+                    organisation,
+                    plan,
+                }))
+            ).toEqual([
+                { name: 'acme', current: false, loggedIn: true, organisation: 'Acme GmbH', plan: 'team' },
+                { name: 'default', current: true, loggedIn: true, organisation: 'Me', plan: 'free' },
+            ])
+            // Listing never hands out a token
+            expect(JSON.stringify(listed)).not.toContain('hw_')
+        })
+
+        it('refuses a profile that is named but not there, and says how to create it', async () => {
+            await writeAccount(dir, { apiToken: own, controlPlaneUrl: cp })
+
+            await expect(readAccount({ dataDir: dir, profile: 'acme' })).rejects.toThrow(
+                'There is no profile "acme" on this machine; run hopwire login --profile acme to create it'
+            )
+        })
+
+        it('binds the edge per profile', async () => {
+            await writeAccount(dir, { apiToken: own, controlPlaneUrl: cp })
+            await writeAccount({ dataDir: dir, profile: 'acme' }, { apiToken: acme, controlPlaneUrl: cp })
+            const ownRef = { dataDir: dir, profile: 'default' }
+            const acmeRef = { dataDir: dir, profile: 'acme' }
+
+            expect((await bindEdge(ownRef, new URL('wss://edge-a.example.com'))).origin).toBe(
+                'wss://edge-a.example.com'
+            )
+            expect(await boundEdge(acmeRef)).toBeNull()
+            expect((await bindEdge(acmeRef, new URL('wss://edge-b.example.com'))).origin).toBe(
+                'wss://edge-b.example.com'
+            )
+
+            expect((await boundEdge(ownRef))?.origin).toBe('wss://edge-a.example.com')
+            expect((await boundEdge(acmeRef))?.origin).toBe('wss://edge-b.example.com')
+            // A new login of one profile clears its binding only
+            await writeAccount(acmeRef, { apiToken: acme, controlPlaneUrl: cp })
+            expect(await boundEdge(acmeRef)).toBeNull()
+            expect((await boundEdge(ownRef))?.origin).toBe('wss://edge-a.example.com')
+        })
+
+        it('logs one profile out and keeps the others', async () => {
+            await writeAccount(dir, { apiToken: own, controlPlaneUrl: cp })
+            await writeAccount({ dataDir: dir, profile: 'acme' }, { apiToken: acme, controlPlaneUrl: cp })
+
+            expect(await removeAccount({ dataDir: dir, profile: 'acme' })).toBe(true)
+
+            expect(await readAccount({ dataDir: dir, profile: 'acme' })).toBeNull()
+            expect((await readAccount({ dataDir: dir, profile: 'default' }))?.apiToken).toBe(own)
+            expect(await readFile(accountFile(dir), 'utf8')).not.toContain(acme)
+            // The control plane of the profile stays for the next login
+            expect((await readControlPlaneUrl({ dataDir: dir, profile: 'acme' }))?.origin).toBe(cp.origin)
+        })
+
+        it('gives a new profile the control plane of the current one', async () => {
+            await writeAccount(dir, { apiToken: own, controlPlaneUrl: new URL('http://127.0.0.1:8089') })
+
+            expect((await readControlPlaneUrl({ dataDir: dir, profile: 'acme' }))?.origin).toBe('http://127.0.0.1:8089')
+        })
+
+        it('knows a profile name', () => {
+            expect(isProfileName('default')).toBe(true)
+            expect(isProfileName('acme-2_x')).toBe(true)
+            expect(isProfileName('A'.repeat(32))).toBe(true)
+            expect(isProfileName('A'.repeat(33))).toBe(false)
+            expect(isProfileName('-acme')).toBe(false)
+            expect(isProfileName('../x')).toBe(false)
+            expect(isProfileName('')).toBe(false)
+        })
     })
 })

@@ -66,11 +66,22 @@ describe('hopwire login and hopwire logout', () => {
             expect(controlPlane.requests[0]?.authorization).toBe(`Bearer ${token}`)
             const file = accountFile(dir)
             expect((await stat(file)).mode & 0o777).toBe(0o600)
-            expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ apiToken: token, controlPlaneUrl: url })
+            expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+                currentProfile: 'default',
+                profiles: {
+                    default: {
+                        apiToken: token,
+                        controlPlaneUrl: url,
+                        organisation: "ada's organisation",
+                        plan: 'pro',
+                    },
+                },
+            })
             expect(lines).toEqual([
                 `Logged in    ada@example.com at ${url}`,
                 "Organisation ada's organisation (pro plan); the token acts in this organisation",
                 `Token        stored in ${file} (readable for this user only)`,
+                'Profile      default (current; hopwire profiles lists them, hopwire login --profile <name> adds one)',
                 '',
                 'Next steps',
                 '  Run "hopwire http <port> --public" to give the service on that port a public HTTPS URL.',
@@ -86,10 +97,12 @@ describe('hopwire login and hopwire logout', () => {
             await run(['login', '--api', url], io({ token }))
 
             const file = accountFile(dir)
-            expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+            expect(JSON.parse(await readFile(file, 'utf8')).profiles.default).toEqual({
                 apiToken: token,
                 controlPlaneUrl: url,
                 edgeUrl: 'wss://es.hwr.sh',
+                organisation: "ada's organisation",
+                plan: 'pro',
             })
             expect(lines).toContain('Edge         wss://es.hwr.sh (public tunnels of this account go there)')
         })
@@ -322,7 +335,7 @@ describe('hopwire login and hopwire logout', () => {
             expect(await readFile(accountFile(dir), 'utf8')).not.toContain(token)
             expect(controlPlane.requests).toHaveLength(before)
             expect(lines).toEqual([
-                `Logged out   the token was removed from ${accountFile(dir)}; it stays valid until you revoke it on the API tokens page of the control plane`,
+                `Logged out   the token of profile default was removed from ${accountFile(dir)}; it stays valid until you revoke it on the API tokens page of the control plane`,
             ])
         })
 
@@ -343,7 +356,7 @@ describe('hopwire login and hopwire logout', () => {
             await run(['logout'], io())
             lines = []
             await run(['logout'], io())
-            expect(lines).toEqual([`Logged out   no token was stored in ${accountFile(dir)}`])
+            expect(lines).toEqual([`Logged out   no token of profile default was stored in ${accountFile(dir)}`])
         })
 
         it('leaves a public tunnel without an account after it', async () => {
@@ -381,5 +394,109 @@ describe('hopwire login and hopwire logout', () => {
         expect(output()).toContain('--token')
         expect(output()).toContain('--no-browser')
         expect(output()).toContain('HOPWIRE_TOKEN')
+    })
+
+    describe('profiles', () => {
+        const acme = apiToken('acme')
+        const env = (extra: Record<string, string> = {}): CliIo => ({ ...io(), env: { HOPWIRE_HOME: dir, ...extra } })
+
+        beforeEach(() => {
+            controlPlane.account(acme, 'ada@example.com', [], { organisationName: 'Acme GmbH', plan: 'team' })
+        })
+
+        it('keeps a login per organisation, lists them without contacting anything, and switches between them', async () => {
+            await run(['login', '--api', url], io({ token }))
+            // A second organisation at the same control plane: no --api needed
+            await run(['login', '--profile', 'acme'], io({ token: acme }))
+            expect(lines).toContain(
+                'Profile      acme (current; hopwire profiles lists them, hopwire login --profile <name> adds one)'
+            )
+            expect((await readAccount(dir))?.apiToken).toBe(acme)
+            expect((await readAccount({ dataDir: dir, profile: 'default' }))?.apiToken).toBe(token)
+            const before = controlPlane.requests.length
+            lines = []
+
+            await run(['profiles'], io())
+
+            expect(lines).toEqual([
+                `* acme     Acme GmbH (team plan) at ${url}`,
+                `  default  ada's organisation (pro plan) at ${url}`,
+                '',
+                '* is the current profile; hopwire use <name> switches, --profile <name> picks one for one command',
+            ])
+            expect(output()).not.toContain('hw_')
+
+            lines = []
+            await run(['use', 'default'], io())
+            expect(lines).toEqual(['Profile      default is now the current one'])
+            expect((await readAccount(dir))?.apiToken).toBe(token)
+            // Neither listing nor switching asks the control plane
+            expect(controlPlane.requests).toHaveLength(before)
+        })
+
+        it('picks a profile for one command with --profile or HOPWIRE_PROFILE, --profile first', async () => {
+            await run(['login', '--api', url], io({ token }))
+            await run(['login', '--profile', 'acme'], io({ token: acme }))
+            await run(['use', 'default'], io())
+
+            lines = []
+            await run(['logout', '--profile', 'acme'], io())
+            expect(lines).toEqual([
+                `Logged out   the token of profile acme was removed from ${accountFile(dir)}; it stays valid until you revoke it on the API tokens page of the control plane`,
+            ])
+            expect((await readAccount(dir))?.apiToken).toBe(token)
+
+            await run(['login'], { ...env({ HOPWIRE_PROFILE: 'acme', HOPWIRE_TOKEN: acme }) })
+            expect((await readAccount({ dataDir: dir, profile: 'acme' }))?.apiToken).toBe(acme)
+
+            lines = []
+            await run(['logout', '--profile', 'default'], env({ HOPWIRE_PROFILE: 'acme' }))
+            expect(lines[0]).toContain('the token of profile default was removed')
+            expect((await readAccount({ dataDir: dir, profile: 'acme' }))?.apiToken).toBe(acme)
+        })
+
+        it('refuses a profile that is not there, and a name that is no profile name', async () => {
+            await run(['login', '--api', url], io({ token }))
+
+            await expect(run(['use', 'acme'], io())).rejects.toThrow(
+                'There is no profile "acme" on this machine; run hopwire login --profile acme to create it'
+            )
+            await expect(run(['http', '3000', '--public', '--no-inspect', '--profile', 'acme'], io())).rejects.toThrow(
+                'There is no profile "acme" on this machine'
+            )
+            await expect(run(['use', '../x'], io())).rejects.toBeInstanceOf(UsageError)
+            await expect(run(['use'], io())).rejects.toBeInstanceOf(UsageError)
+            await expect(run(['logout', '--profile', ''], io())).rejects.toBeInstanceOf(UsageError)
+            await expect(run(['logout'], env({ HOPWIRE_PROFILE: 'a b' }))).rejects.toThrow(
+                'HOPWIRE_PROFILE needs a profile name'
+            )
+            await expect(run(['profiles', 'extra'], io())).rejects.toBeInstanceOf(UsageError)
+        })
+
+        it('says there are none before the first login', async () => {
+            await run(['profiles'], io())
+
+            expect(lines).toEqual([
+                'No profiles yet: hopwire login stores the first one (named default; --profile <name> names it)',
+            ])
+        })
+
+        it('uses HOPWIRE_TOKEN only as the token hopwire login stores, never in place of a profile', async () => {
+            const before = controlPlane.requests.length
+
+            const failure = run(['http', '3000', '--public', '--no-inspect'], env({ HOPWIRE_TOKEN: token }))
+
+            await expect(failure).rejects.toThrow('--public needs an account: run hopwire login')
+            expect(controlPlane.requests).toHaveLength(before)
+        })
+
+        it('describes the commands and the option in the usage', async () => {
+            await run(['--help'], io())
+
+            expect(output()).toContain('hopwire profiles')
+            expect(output()).toContain('hopwire use <profile>')
+            expect(output()).toContain('--profile <name>')
+            expect(output()).toContain('$HOPWIRE_PROFILE')
+        })
     })
 })

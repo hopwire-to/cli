@@ -12,12 +12,12 @@ import {
     isReservableSubdomain,
     randomSubdomain,
 } from '@hopwire/protocol'
-import { bindEdge, boundEdge, readAccount } from './account.js'
+import { bindEdge, boundEdge, isProfileName, readAccount, type AccountRef } from './account.js'
 import { startConnect, type RunningConnect } from './commands/connect.js'
 import { doctor } from './commands/doctor.js'
 import { init, type InitFlags } from './commands/init.js'
 import { startHttpTunnel, type PublicOptions, type RunningTunnel } from './commands/http.js'
-import { login, logout } from './commands/login.js'
+import { login, logout, profiles, use } from './commands/login.js'
 import { startMcp, type RunningMcp } from './commands/mcp.js'
 import { rotate } from './commands/rotate.js'
 import { startUp, type RunningUp } from './commands/up.js'
@@ -68,6 +68,9 @@ Commands:
   hopwire login               Sign in through the browser and store an API token of the control plane on this
                               machine, for public mode (--token pastes a token instead)
   hopwire logout              Remove the stored API token from this machine
+  hopwire profiles            List the logins on this machine (one profile per organisation) and which one
+                              is current; nothing is contacted
+  hopwire use <profile>       Make another profile the current one, for example after hopwire login --profile acme
   hopwire doctor              Print a report about this installation (versions, data directory, account,
                               hopwire.yaml) to read or to paste into a bug report. It is sent nowhere
   hopwire mcp                 An MCP server for a coding agent on this machine (stdio): it reads and replays
@@ -153,6 +156,9 @@ Options for login:
                          page, and waits until you sign in there and approve the code; the control plane
                          then creates an API token for this machine. The token is checked with the control
                          plane and stored in config.json of the data directory, readable for this user only
+  --profile <name>       Store the login in this profile and make it the current one (default: the current
+                         profile, else "default"). One profile per organisation: hopwire login --profile acme
+                         with a token of Acme keeps the login of your own organisation next to it
 
 Options for mcp:
   --read-only            Leave out the replay tool; the agent can only read the traffic
@@ -189,6 +195,8 @@ Options for watch:
 Global options:
   --data-dir <path>      Where identity, traffic log and the API token are stored (default $HOPWIRE_HOME or
                          ~/.hopwire)
+  --profile <name>       Use the login of this profile for this command only, not the current one (default
+                         $HOPWIRE_PROFILE); identity, traffic log and inspector are the same for every profile
   -h, --help             Show this help
   --version              Show the version
 `
@@ -234,7 +242,7 @@ export interface CliIo {
 export type Running = RunningTunnel | RunningUp | RunningConnect | RunningWatch | RunningMcp
 
 /** Options every command takes, and the ones of each command. Anything else is a usage error. */
-const GLOBAL_OPTIONS = ['help', 'version', 'data-dir']
+const GLOBAL_OPTIONS = ['help', 'version', 'data-dir', 'profile']
 const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     http: [
         'listen',
@@ -263,6 +271,8 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     watch: ['replay-target', 'inspect', 'team', 'relay', 'agent', 'log', 'force'],
     login: ['api', 'token', 'no-browser'],
     logout: [],
+    profiles: [],
+    use: [],
     mcp: ['read-only'],
     doctor: ['network'],
 }
@@ -306,6 +316,9 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         throw new UsageError('--data-dir needs the path of a directory')
     }
     const dataDir = resolveDataDir(values['data-dir'], io.env)
+    const profile = resolveProfile(values.profile, io.env)
+    // The login a command uses: the profile it names, else the current one of the data directory
+    const store: AccountRef = { dataDir, profile }
 
     if (command === 'id') {
         noMoreArguments(rest, 0, 'hopwire id')
@@ -323,6 +336,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         noMoreArguments(rest, 0, 'hopwire doctor [--network]')
         await doctor({
             dataDir,
+            profile,
             cwd: io.cwd ?? process.cwd(),
             version: readVersion(),
             network: values.network ?? false,
@@ -341,9 +355,10 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
                 '--token takes no value: hopwire login --token asks for the token without showing it, or set HOPWIRE_TOKEN'
             )
         }
-        noMoreArguments(rest, 0, 'hopwire login [--api <url>] [--token] [--no-browser]')
+        noMoreArguments(rest, 0, 'hopwire login [--api <url>] [--token] [--no-browser] [--profile <name>]')
         await login({
             dataDir,
+            profile,
             apiUrl: values.api === undefined ? null : parseApiUrl(values.api),
             token: io.env.HOPWIRE_TOKEN,
             paste: values.token ?? false,
@@ -357,8 +372,20 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     }
 
     if (command === 'logout') {
-        noMoreArguments(rest, 0, 'hopwire logout')
-        await logout({ dataDir, print: io.print })
+        noMoreArguments(rest, 0, 'hopwire logout [--profile <name>]')
+        await logout({ dataDir, profile, print: io.print })
+        return null
+    }
+
+    if (command === 'profiles') {
+        noMoreArguments(rest, 0, 'hopwire profiles')
+        await profiles({ dataDir, print: io.print })
+        return null
+    }
+
+    if (command === 'use') {
+        noMoreArguments(rest, 1, 'hopwire use <profile>')
+        await use({ dataDir, name: parseProfile(rest[0] ?? '', 'hopwire use'), print: io.print })
         return null
     }
 
@@ -398,8 +425,8 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             service,
             allowHosts,
             // The account is only read for --team: without it private mode never looks at it
-            team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', dataDir) : undefined,
-            relay: values.relay ? await relayAccess('--relay', dataDir) : undefined,
+            team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', store) : undefined,
+            relay: values.relay ? await relayAccess('--relay', store) : undefined,
             dataDir,
             print: io.print,
             bootstrap: parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP),
@@ -426,8 +453,8 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             replayTarget,
             inspectPort,
             // The account is only read for --team: without it private mode never looks at it
-            team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', dataDir) : undefined,
-            relay: values.relay ? await relayAccess('--relay', dataDir) : undefined,
+            team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', store) : undefined,
+            relay: values.relay ? await relayAccess('--relay', store) : undefined,
             dataDir,
             print: io.print,
             bootstrap: parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP),
@@ -454,12 +481,12 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             print: io.print,
             // Token and account are only read when a service is public: private mode never looks at them
             ...(config.services.some((service) => service.public)
-                ? update.watch(await publicAccess(shown, config, io.env, dataDir))
+                ? update.watch(await publicAccess(shown, config, io.env, store))
                 : {}),
             // The account is only read for p2p.team: without it private mode never looks at it
-            team: config.team ? await teamAccessOfFile(shown, config, dataDir) : undefined,
+            team: config.team ? await teamAccessOfFile(shown, config, store) : undefined,
             // The edge is only contacted for p2p.relay, and then only through the relay
-            relay: config.relay ? await relayAccess('p2p.relay', dataDir) : undefined,
+            relay: config.relay ? await relayAccess('p2p.relay', store) : undefined,
             bootstrap: config.share ? parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP) : undefined,
             agent: agent ?? config.agent ?? undefined,
             signal: io.signal,
@@ -529,11 +556,11 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         allowAgents: values['allow-agents'] ?? false,
         allow,
         // The account is only read for --team: without it private mode never looks at it
-        team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', dataDir) : undefined,
-        relay: values.relay ? await relayAccess('--relay', dataDir) : undefined,
+        team: values.team ? await teamAccess(values.relay ? '--relay' : '--team', store) : undefined,
+        relay: values.relay ? await relayAccess('--relay', store) : undefined,
         bootstrap: values.share ? parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP) : undefined,
         // Edge URL, token and account are only read for --public: private mode never looks at them
-        public: values.public ? update.watch(await parsePublic(values.subdomain, io.env, dataDir)) : undefined,
+        public: values.public ? update.watch(await parsePublic(values.subdomain, io.env, store)) : undefined,
         agent: agentChoice(values),
         captureWebSocket: !(values['no-ws-capture'] ?? false),
         logs,
@@ -572,6 +599,27 @@ function parseLogs(values: string[] | undefined, cwd: string): LogFileSpec[] {
     return logs
 }
 
+/**
+ * The profile a command names: --profile, else HOPWIRE_PROFILE; null leaves it to the current profile of the data
+ * directory. A variable that is set but empty counts as not set.
+ */
+function resolveProfile(option: string | undefined, env: NodeJS.ProcessEnv): string | null {
+    if (option !== undefined) {
+        return parseProfile(option, '--profile')
+    }
+    const fromEnv = env.HOPWIRE_PROFILE === '' ? undefined : env.HOPWIRE_PROFILE
+    return fromEnv === undefined ? null : parseProfile(fromEnv, 'HOPWIRE_PROFILE')
+}
+
+function parseProfile(value: string, label: string): string {
+    if (!isProfileName(value)) {
+        throw new UsageError(
+            `${label} needs a profile name: a letter or digit, then up to 31 letters, digits, - or _ (for example acme)`
+        )
+    }
+    return value
+}
+
 /** The data directory: --data-dir, else HOPWIRE_HOME, else ~/.hopwire. */
 function resolveDataDir(option: string | undefined, env: NodeJS.ProcessEnv): string {
     // A variable that is set but empty counts as not set; as a path it would be the working directory
@@ -593,7 +641,7 @@ function commandOf(argv: string[]): string | undefined {
         if (argument === '--') {
             return argv[index + 1]
         }
-        if (argument === '--data-dir') {
+        if (argument === '--data-dir' || argument === '--profile') {
             index++
         } else if (!argument.startsWith('-')) {
             return argument
@@ -613,6 +661,7 @@ async function runInit(argv: string[], io: CliIo): Promise<void> {
                 help: { type: 'boolean', short: 'h' },
                 version: { type: 'boolean' },
                 'data-dir': { type: 'string' },
+                profile: { type: 'string' },
                 config: { type: 'string' },
                 yes: { type: 'boolean' },
                 service: { type: 'string', multiple: true },
@@ -677,6 +726,7 @@ async function runInit(argv: string[], io: CliIo): Promise<void> {
         named: values.config !== undefined,
         cwd,
         dataDir: resolveDataDir(values['data-dir'], io.env),
+        profile: resolveProfile(values.profile, io.env),
         flags,
         ask: promptLine === undefined ? undefined : (question) => promptLine(question, io.signal),
         say: (line) => (io.notice ?? io.print)(line),
@@ -707,6 +757,7 @@ function parse(argv: string[]) {
                 force: { type: 'boolean' },
                 name: { type: 'string' },
                 'data-dir': { type: 'string' },
+                profile: { type: 'string' },
                 public: { type: 'boolean' },
                 subdomain: { type: 'string' },
                 share: { type: 'boolean' },
@@ -816,7 +867,7 @@ function parseApiUrl(value: string): URL {
 async function parsePublic(
     subdomain: string | undefined,
     env: NodeJS.ProcessEnv,
-    dataDir: string
+    store: AccountRef
 ): Promise<PublicOptions> {
     if (subdomain !== undefined && !isReservableSubdomain(subdomain)) {
         throw new UsageError(
@@ -826,7 +877,7 @@ async function parsePublic(
 
     const edge = env.HOPWIRE_EDGE_URL
     if ((edge === undefined || edge.trim() === '') && (env.HOPWIRE_DEV_TOKEN ?? '').trim() === '') {
-        return publicThroughAccountEdge(subdomain, dataDir)
+        return publicThroughAccountEdge(subdomain, store)
     }
     if (edge === undefined || edge.trim() === '') {
         throw new HopwireError(
@@ -855,14 +906,14 @@ async function parsePublic(
         }
     }
 
-    const account = await readAccount(dataDir)
+    const account = await readAccount(store)
     if (account === null) {
         throw new HopwireError(
             '--public needs an account: run hopwire login first. For a local edge without a control plane, set HOPWIRE_DEV_TOKEN to its dev token instead.'
         )
     }
     const connectTokens = await tokensForEdge(
-        dataDir,
+        store,
         account,
         edgeUrl,
         (bound) =>
@@ -878,8 +929,8 @@ async function parsePublic(
  * --public without HOPWIRE_EDGE_URL: the account of `hopwire login` and the edge it is bound to. An account logged in
  * before logins stored the edge asks its control plane once and is bound to the edge it names.
  */
-async function publicThroughAccountEdge(subdomain: string | undefined, dataDir: string): Promise<PublicOptions> {
-    const account = await readAccount(dataDir)
+async function publicThroughAccountEdge(subdomain: string | undefined, store: AccountRef): Promise<PublicOptions> {
+    const account = await readAccount(store)
     if (account === null) {
         throw new HopwireError(
             '--public needs an account: run hopwire login first. For a local edge without a control plane, set HOPWIRE_EDGE_URL and HOPWIRE_DEV_TOKEN to its URL and dev token instead.'
@@ -887,7 +938,7 @@ async function publicThroughAccountEdge(subdomain: string | undefined, dataDir: 
     }
     const { createControlPlaneClient } = await import('./control-plane-client.js')
     const connectTokens = createControlPlaneClient({ url: account.controlPlaneUrl, apiToken: account.apiToken })
-    let edgeUrl = await boundEdge(dataDir)
+    let edgeUrl = await boundEdge(store)
     if (edgeUrl === null) {
         edgeUrl = (await connectTokens.me()).edgeUrl
         if (edgeUrl === null) {
@@ -895,7 +946,7 @@ async function publicThroughAccountEdge(subdomain: string | undefined, dataDir: 
                 `--public needs the URL of the edge: the control plane at ${account.controlPlaneUrl.origin} names none; set HOPWIRE_EDGE_URL.`
             )
         }
-        edgeUrl = await bindEdge(dataDir, edgeUrl)
+        edgeUrl = await bindEdge(store, edgeUrl)
     }
     return { edgeUrl, connectTokens, subdomain: subdomain ?? null }
 }
@@ -909,7 +960,7 @@ async function publicAccess(
     file: string,
     config: Pick<HopwireConfig, 'controlPlaneUrl' | 'edgeUrl'>,
     env: NodeJS.ProcessEnv,
-    dataDir: string
+    store: AccountRef
 ): Promise<{ token: string } | { connectTokens: ConnectTokenSource }> {
     if (config.controlPlaneUrl === null) {
         const token = env.HOPWIRE_DEV_TOKEN
@@ -922,7 +973,7 @@ async function publicAccess(
     }
 
     const wanted = config.controlPlaneUrl.origin
-    const account = await readAccount(dataDir)
+    const account = await readAccount(store)
     if (account === null) {
         throw new ConfigError(
             file,
@@ -943,7 +994,7 @@ async function publicAccess(
         const named = config.edgeUrl
         return {
             connectTokens: await tokensForEdge(
-                dataDir,
+                store,
                 account,
                 named,
                 (bound) =>
@@ -969,12 +1020,12 @@ async function publicAccess(
  * first token, so a start that is stopped gives it up like any request to the control plane.
  */
 async function tokensForEdge(
-    dataDir: string,
+    store: AccountRef,
     account: { apiToken: string; controlPlaneUrl: URL },
     named: URL,
     mismatch: (bound: URL) => Error
 ): Promise<ConnectTokenSource> {
-    const bound = await boundEdge(dataDir)
+    const bound = await boundEdge(store)
     if (bound !== null && bound.origin !== named.origin) {
         throw mismatch(bound)
     }
@@ -988,7 +1039,7 @@ async function tokensForEdge(
         async connectToken(subdomain, signal) {
             binding ??= (async () => {
                 const ofControlPlane = (await client.me(signal)).edgeUrl
-                const now = await bindEdge(dataDir, ofControlPlane ?? named)
+                const now = await bindEdge(store, ofControlPlane ?? named)
                 if (now.origin !== named.origin) {
                     throw mismatch(now)
                 }
@@ -1011,13 +1062,13 @@ async function tokensForEdge(
  * What --team needs: the account of `hopwire login`, whose control plane names the keys of the team. Loaded only
  * for --team (or p2p.team), the one case in which private mode asks a server anything.
  */
-async function teamAccess(option: string, dataDir: string): Promise<TeamKeySource> {
-    return accountClient(option, dataDir)
+async function teamAccess(option: string, store: AccountRef): Promise<TeamKeySource> {
+    return accountClient(option, store)
 }
 
 /** The control plane of the stored account, for --team and --relay. */
-async function accountClient(option: string, dataDir: string): Promise<ControlPlaneClient> {
-    const account = await readAccount(dataDir)
+async function accountClient(option: string, store: AccountRef): Promise<ControlPlaneClient> {
+    const account = await readAccount(store)
     if (account === null) {
         throw new HopwireError(
             `${option} needs an account in an organisation on the Team plan: run hopwire login first. Without an account, restrict access with --allow <pubkey> (p2p.allow in hopwire.yaml) instead.`
@@ -1042,9 +1093,9 @@ function relayImpliesTeam(values: { relay?: boolean; team?: boolean }): void {
  * control plane, which issues the relay tokens. Loaded only for --relay, the one case in which private mode contacts
  * the edge, and then only when no direct connection comes about.
  */
-async function relayAccess(option: string, dataDir: string): Promise<RelayOption> {
-    const client = await accountClient(option, dataDir)
-    let edgeUrl = await boundEdge(dataDir)
+async function relayAccess(option: string, store: AccountRef): Promise<RelayOption> {
+    const client = await accountClient(option, store)
+    let edgeUrl = await boundEdge(store)
     if (edgeUrl === null) {
         const named = (await client.me()).edgeUrl
         if (named === null) {
@@ -1052,7 +1103,7 @@ async function relayAccess(option: string, dataDir: string): Promise<RelayOption
                 `${option} goes through the edge of your account, but its control plane names none; run hopwire login again, or leave ${option} out.`
             )
         }
-        edgeUrl = await bindEdge(dataDir, named)
+        edgeUrl = await bindEdge(store, named)
     }
     return { edgeUrl, tokens: client }
 }
@@ -1061,9 +1112,9 @@ async function relayAccess(option: string, dataDir: string): Promise<RelayOption
 async function teamAccessOfFile(
     file: string,
     config: Pick<HopwireConfig, 'controlPlaneUrl'>,
-    dataDir: string
+    store: AccountRef
 ): Promise<TeamKeySource> {
-    const account = await readAccount(dataDir)
+    const account = await readAccount(store)
     if (account === null) {
         throw new ConfigError(
             file,
@@ -1079,7 +1130,7 @@ async function teamAccessOfFile(
             `is ${config.controlPlaneUrl.origin}, but this machine is logged in at ${account.controlPlaneUrl.origin}; run hopwire login --api ${config.controlPlaneUrl.origin}, or change the URL in the file.`
         )
     }
-    return teamAccess('p2p.team', dataDir)
+    return teamAccess('p2p.team', store)
 }
 
 /** --allow-host: a host name or address as a Host header carries it, with or without a port; in lower case. */

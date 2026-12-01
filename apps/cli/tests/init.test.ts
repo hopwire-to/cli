@@ -191,6 +191,39 @@ describe('hopwire init', () => {
         expect(await exists()).toBe(false)
     })
 
+    it('takes the edge and control plane of the profile --profile names, before the option or after the command', async () => {
+        await logIn('wss://edge.example.test')
+        await writeAccount(
+            { dataDir, profile: 'acme' },
+            { apiToken: apiToken('acme'), controlPlaneUrl: new URL('https://acme-control.example.test') },
+            new URL('wss://acme-edge.example.test')
+        )
+        await run(['use', 'default'], io(false))
+
+        await run(['--profile', 'acme', 'init', '--service', 'api=8080', '--public', 'api', '--yes'], io(false))
+
+        const config = parseConfig(await written())
+        expect(config.edgeUrl?.origin).toBe('wss://acme-edge.example.test')
+        expect(config.controlPlaneUrl?.origin).toBe('https://acme-control.example.test')
+        await expect(
+            run(
+                [
+                    'init',
+                    '--config',
+                    'other.yaml',
+                    '--profile',
+                    'nope',
+                    '--service',
+                    'api=8080',
+                    '--public',
+                    'api',
+                    '--yes',
+                ],
+                io(false)
+            )
+        ).rejects.toThrow('There is no profile "nope" on this machine')
+    })
+
     it('(6) with --yes a PORT in .env does not change what is written', async () => {
         await run(['init', '--service', 'web=4000', '--yes'], io(false))
         const without = await written()

@@ -22,6 +22,8 @@ hopwire <command> [options]
 | [`hopwire watch <log-key>`](#hopwire-watch) | Follow a teammate's shared traffic log live in the inspector |
 | [`hopwire login`](#hopwire-login) | Sign in through the browser (or paste a token) and store an API token of the control plane on this machine, for public mode |
 | [`hopwire logout`](#hopwire-logout) | Remove the stored API token from this machine |
+| [`hopwire profiles`](#hopwire-profiles) | List the logins on this machine, one profile per organisation, and which one is current |
+| [`hopwire use <profile>`](#hopwire-use) | Make another profile the current one |
 | [`hopwire doctor`](#hopwire-doctor) | Print a report about this installation, to read or to paste into a bug report. It is sent nowhere |
 | [`hopwire mcp`](#hopwire-mcp) | An MCP server for a coding agent on this machine: it reads and replays the traffic of a tunnel on the same data directory |
 
@@ -42,6 +44,7 @@ These work with every command.
 | Option | Default | Description |
 | --- | --- | --- |
 | `--data-dir <path>` | `$HOPWIRE_HOME`, or `~/.hopwire` | Where identity, traffic log and the API token are stored |
+| `--profile <name>` | `$HOPWIRE_PROFILE`, or the current profile | Use the login of this profile for this command only. See [Profiles](#profiles) |
 | `-h`, `--help` | | Show the help and exit, whatever command is given |
 | `--version` | | Print the version and exit |
 
@@ -56,7 +59,8 @@ An option that belongs to another command is refused: `hopwire id --share` fails
 | `HOPWIRE_HOME` | every command | The data directory, when `--data-dir` is not given. Set but empty counts as not set |
 | `HOPWIRE_EDGE_URL` | `hopwire http --public` | The URL of the edge, instead of the one the control plane named at `hopwire login` (required with `HOPWIRE_DEV_TOKEN`): `ws://` or `wss://` without a path. `ws://` is only accepted for an edge on this machine (`127.x.x.x`, `localhost`, `[::1]`), because the token travels in a header of the connect request. `hopwire up` does not read it; it takes `edge.url` from the file |
 | `HOPWIRE_DEV_TOKEN` | `hopwire http --public`, `hopwire up` | The dev token of a local edge (the `HOPWIRE_DEV_TOKEN` in its `.dev.vars`). With it a local edge can be used without an account |
-| `HOPWIRE_TOKEN` | `hopwire login` | The API token to store, instead of the browser login or the prompt |
+| `HOPWIRE_PROFILE` | every command that reads the account | The profile to use when `--profile` is not given. Set but empty counts as not set |
+| `HOPWIRE_TOKEN` | `hopwire login` | The API token to store (in the profile `hopwire login` stores into), instead of the browser login or the prompt. No other command reads it |
 | `HOPWIRE_DHT_BOOTSTRAP` | `http --share`, `up` with `p2p.share`, `connect`, `watch` | Comma-separated `host:port` list of a DHT to join instead of the public one, for example `127.0.0.1:49737`. A switch for development and tests. It is not a product setting and is not part of `--help` |
 
 How the token of a public tunnel is chosen:
@@ -72,7 +76,7 @@ How the token of a public tunnel is chosen:
 | --- | --- |
 | `identity.json` | The key pair of this machine (mode `0600`). Created on first use by `hopwire id`, `connect`, `watch`, and by `http` and `up` when they share |
 | `store/` | The traffic log. One log per data directory, shared by all runs and all services |
-| `config.json` | The API token and the URL of the control plane, written by `hopwire login` (mode `0600`) |
+| `config.json` | The logins of `hopwire login`, one per profile (API token, URL of the control plane, edge, the organisation's name and plan), and which profile is current (mode `0600`) |
 | `holder.json` | While a tunnel or watcher runs: its process id and when it took the directory (mode `0600`), removed when it stops. The next start uses it to name the tunnel that holds the directory, and `--force` to stop it |
 
 One data directory serves one running tunnel or watcher at a time. A second one fails with a sentence that names the one that holds it:
@@ -643,13 +647,34 @@ hopwire watch 5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f -
 
 ---
 
+## Profiles
+
+An API token acts in one organisation. If you belong to several (your own and a team you were invited to, say), keep one login per organisation in a named profile and switch between them:
+
+```bash
+hopwire login                    # your own organisation, stored in the profile "default"
+hopwire login --profile acme     # approve it for Acme on the sign-in page
+hopwire profiles                 # list them; * marks the current one
+hopwire use default              # switch back
+hopwire http 3000 --public --profile acme   # use Acme for this command only
+```
+
+- `hopwire login` stores into the profile `--profile` (or `HOPWIRE_PROFILE`) names, else into the current one, else into `default`, and makes it the current one. A new profile takes the control plane of the current one, so it needs no `--api`.
+- Every command that reads the account (`http --public`, `up`, `--team`, `--relay`, `init`, `doctor`, `logout`) uses the profile `--profile` or `HOPWIRE_PROFILE` names, else the current one. A named profile that does not exist is refused; it is not taken for a missing login.
+- Each profile has its own control plane and its own edge binding. Identity, traffic log and inspector belong to the data directory and are the same for every profile, so the same machine key can be registered with the teams of two organisations (`--team`).
+- A profile name is a letter or digit, then up to 31 letters, digits, `-` or `_`.
+- A `config.json` written before profiles is read as the profile `default` and written in the new shape by the next login, logout or switch.
+- `hopwire.yaml` does not name a profile.
+
+---
+
 ## hopwire login
 
 ```text
-hopwire login [--api <url>] [--token] [--no-browser]
+hopwire login [--api <url>] [--token] [--no-browser] [--profile <name>]
 ```
 
-Stores an API token of the control plane on this machine. Only public mode needs it. The control plane is the one of `--api`, else the one of the last login on this data directory, else the hosted one, `https://hopwire.to`.
+Stores an API token of the control plane on this machine. Only public mode needs it. The control plane is the one of `--api`, else the one of the last login of the profile (or, for a new profile, of the current one), else the hosted one, `https://hopwire.to`. The login goes into the profile `--profile` names, else the current one, else `default`, and that profile becomes the current one (see [Profiles](#profiles)).
 
 The token comes from one of three places:
 
@@ -670,6 +695,7 @@ Without a terminal (CI, a pipe) neither the browser login nor the prompt is star
 | `--api <url>` | the URL of the last login on this data directory, else `https://hopwire.to` | The URL of the control plane: `https://` without a path. `http://` is only accepted for a control plane on this machine. Needed only for another control plane than the hosted one, such as one on this machine |
 | `--token` | off | Paste an API token from the API tokens page instead of signing in through the browser. It takes no value: the token is asked for, so it stays out of your shell history |
 | `--no-browser` | off | Print the sign-in page without opening it, to open it on another device. Over SSH without a display, and on Linux without `DISPLAY` or `WAYLAND_DISPLAY`, nothing is opened anyway |
+| `--profile <name>` | `$HOPWIRE_PROFILE`, else the current profile, else `default` | The profile to store the login in; it becomes the current one |
 
 ### Output
 
@@ -681,6 +707,7 @@ Waiting      for the approval (Ctrl+C stops; hopwire login --token pastes a toke
 Logged in    you@example.com at https://<control plane host>
 Organisation Your Name's organisation (free plan); the token acts in this organisation
 Token        stored in /home/you/.hopwire/config.json (readable for this user only)
+Profile      default (current; hopwire profiles lists them, hopwire login --profile <name> adds one)
 ```
 
 With `--token` or `HOPWIRE_TOKEN` the first four lines are left out.
@@ -749,25 +776,56 @@ hopwire login --api http://localhost:8089
 ## hopwire logout
 
 ```text
-hopwire logout
+hopwire logout [--profile <name>]
 ```
 
-Removes the stored API token from `config.json`. The URL of the control plane stays in the file, so the next `hopwire login` needs no `--api`.
+Removes the stored API token of the profile (`--profile`, else the current one) from `config.json`. The URL of the control plane stays in the file, so the next `hopwire login` of that profile needs no `--api`. The other profiles keep their logins.
 
 The control plane is not contacted. The token stays valid there until you revoke it on the API tokens page.
-
-No options besides the global ones.
 
 ### Output
 
 ```text
-Logged out   the token was removed from /home/you/.hopwire/config.json; it stays valid until you revoke it on the API tokens page of the control plane
+Logged out   the token of profile default was removed from /home/you/.hopwire/config.json; it stays valid until you revoke it on the API tokens page of the control plane
 ```
 
 When no token was stored:
 
 ```text
-Logged out   no token was stored in /home/you/.hopwire/config.json
+Logged out   no token of profile default was stored in /home/you/.hopwire/config.json
+```
+
+---
+
+## hopwire profiles
+
+```text
+hopwire profiles
+```
+
+Lists the profiles of the data directory with the organisation and plan the control plane named at their login, and the control plane. Nothing is contacted, so a plan changed since shows after the next login of that profile. The token is never printed.
+
+### Output
+
+```text
+* acme     Acme GmbH (team plan) at https://hopwire.to
+  default  Your Name's organisation (free plan) at https://hopwire.to, logged out
+
+* is the current profile; hopwire use <name> switches, --profile <name> picks one for one command
+```
+
+---
+
+## hopwire use
+
+```text
+hopwire use <profile>
+```
+
+Makes the profile the current one, for every later command that does not name one. Nothing is contacted. A profile that does not exist is refused with `There is no profile "<name>" on this machine`; `hopwire login --profile <name>` creates it.
+
+```text
+Profile      acme is now the current one
 ```
 
 ---

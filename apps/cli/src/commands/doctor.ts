@@ -2,7 +2,15 @@ import { access, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { HOPWIRE_YAML_FILE } from '@hopwire/protocol'
-import { accountFile, boundEdge, readAccount } from '../account.js'
+import {
+    DEFAULT_PROFILE,
+    accountFile,
+    boundEdge,
+    listProfiles,
+    profileName,
+    readAccount,
+    type AccountRef,
+} from '../account.js'
 import { loadConfig } from '../config.js'
 import { errorCode } from '../errors.js'
 import { describeProxy, proxyFor } from '../outbound-proxy.js'
@@ -12,6 +20,8 @@ import type { BootstrapNode } from '../p2p.js'
 
 export interface DoctorOptions {
     dataDir: string
+    /** --profile or HOPWIRE_PROFILE: the login the report is about; null the current one */
+    profile?: string | null
     /** The directory a hopwire.yaml is looked for in */
     cwd: string
     /** The version of this CLI */
@@ -38,6 +48,7 @@ export interface DoctorOptions {
  */
 export async function doctor(options: DoctorOptions): Promise<void> {
     const { print, dataDir } = options
+    const store = { dataDir, profile: options.profile ?? null }
 
     print(`Hopwire      ${options.version}`)
     print(`Node.js      ${process.version}`)
@@ -47,14 +58,14 @@ export async function doctor(options: DoctorOptions): Promise<void> {
         `Identity     ${await entry(path.join(dataDir, 'identity.json'), 0o600, 'none yet; the first tunnel or hopwire id creates it')}`
     )
     print(`Traffic log  ${await entry(path.join(dataDir, 'store'), 0o700, 'none yet; the first tunnel creates it')}`)
-    print(`Account      ${await account(dataDir)}`)
+    print(`Account      ${await account(store)}`)
     print(`Config       ${await config(options.cwd)}`)
     print(`Proxy        ${proxy(options.env ?? process.env)}`)
     print(`Network      ${options.network ? await network(options) : NOT_CHECKED}`)
-    const edge = options.network ? await relayEdge(dataDir) : null
+    const edge = options.network ? await relayEdge(store) : null
     print(`Relay        ${options.network ? await relay(edge) : RELAY_NOT_CHECKED}`)
     // Only with --network: the list comes from the control plane, and without it nothing leaves the machine
-    const domains = options.network ? await customDomains(dataDir, options.signal) : null
+    const domains = options.network ? await customDomains(store, options.signal) : null
     for (const line of domains ?? []) {
         print(line)
     }
@@ -113,16 +124,20 @@ async function entry(file: string, expected: number, missing = 'missing'): Promi
 }
 
 /** Where the machine is logged in. The API token is never part of the answer. */
-async function account(dataDir: string): Promise<string> {
+async function account(store: { dataDir: string; profile: string | null }): Promise<string> {
     try {
-        const stored = await readAccount(dataDir)
+        const stored = await readAccount(store)
+        // The profile is named once there is a choice: another name than default, or more than one
+        const count = (await listProfiles(store.dataDir)).length
+        const name = await profileName(store)
+        const profile = count > 1 || name !== DEFAULT_PROFILE ? `, profile ${name} (${count} on this machine)` : ''
         if (stored === null) {
-            return 'not logged in (only public mode needs an account)'
+            return `not logged in${profile} (only public mode needs an account)`
         }
-        const edge = await boundEdge(dataDir)
-        const file = await entry(accountFile(dataDir), 0o600)
+        const edge = await boundEdge(store)
+        const file = await entry(accountFile(store.dataDir), 0o600)
         return printable(
-            `logged in at ${stored.controlPlaneUrl.origin}, edge ${edge === null ? 'not bound yet' : edge.origin}; config.json ${file}`
+            `logged in at ${stored.controlPlaneUrl.origin}${profile}, edge ${edge === null ? 'not bound yet' : edge.origin}; config.json ${file}`
         )
     } catch (error) {
         return `config.json cannot be used: ${message(error)}`
@@ -165,9 +180,9 @@ async function network(options: DoctorOptions): Promise<string> {
 }
 
 /** The edge whose relay is checked: the one the logged-in account is bound to; null when there is none. */
-async function relayEdge(dataDir: string): Promise<URL | null> {
+async function relayEdge(store: AccountRef): Promise<URL | null> {
     try {
-        return (await readAccount(dataDir)) === null ? null : await boundEdge(dataDir)
+        return (await readAccount(store)) === null ? null : await boundEdge(store)
     } catch {
         return null
     }
@@ -199,9 +214,9 @@ const DOMAIN_STATUS_WORDS: Record<CustomDomainStatus, string> = {
  * The custom domains of the account, one line each, from GET /api/v1/me; null when this machine is not logged in (nothing was asked), nothing when
  * the account has none or the control plane cannot be asked right now (the report is not about that).
  */
-async function customDomains(dataDir: string, signal: AbortSignal | undefined): Promise<string[] | null> {
+async function customDomains(store: AccountRef, signal: AbortSignal | undefined): Promise<string[] | null> {
     try {
-        const stored = await readAccount(dataDir)
+        const stored = await readAccount(store)
         if (stored === null) {
             return null
         }
