@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CapturedExchange } from '@hopwire/protocol'
 import {
+    MARK,
     Spinner,
     TerminalScreen,
     formatDuration,
@@ -116,6 +117,37 @@ describe('the lines of a start on a terminal', () => {
         expect(visible(screen({ shortcuts: false }).render(waiting))).toBe(
             'Requests appear below as they arrive.\nPress Ctrl+C to stop.'
         )
+    })
+})
+
+describe('the mark', () => {
+    it('stands beside the name, the version and what Hopwire is', () => {
+        const lines = visible(screen().markBlock()).split('\n')
+
+        expect(lines).toHaveLength(MARK.length)
+        expect(lines[0]).toBe(MARK[0])
+        expect(lines[2]).toMatch(/ {3}hopwire 1\.2\.3$/)
+        expect(lines[3]).toMatch(/ {3}HTTP and webhook gateway$/)
+        // One dotted line of Braille, never a filled shape
+        expect(MARK.join('').replace(/ /g, '')).toMatch(/^[\u2801-\u28ff]+$/)
+    })
+
+    it('is green on dark and the text colour of the terminal on light', () => {
+        expect(screen().markBlock()).toContain(`\u001b[32m${MARK[0]}`)
+        expect(
+            screen({ look: terminalLook({ COLORFGBG: '0;15' }) })
+                .markBlock()
+                .startsWith(MARK[0] ?? '')
+        ).toBe(true)
+    })
+
+    it('greets a login that went through, and leaves a tunnel its one-line header', () => {
+        const login = visible(screen().render('Logged in    ada@example.com at https://hopwire.to'))
+        expect(login.split('\n')[0]).toBe(MARK[0])
+        expect(login.endsWith('\n\nLogged in    ada@example.com at https://hopwire.to')).toBe(true)
+
+        const tunnel = visible(screen().render('Mode         private (x)'))
+        expect(tunnel).not.toContain(MARK[0])
     })
 })
 

@@ -18,6 +18,8 @@ const colorErrors = wantsColor(process.stderr, process.env)
 const command = argv[0] ?? ''
 const tunnel = command in STARTING && !argv.some((arg) => arg === '--help' || arg === '-h' || arg === '--version')
 const keys = tunnel && process.stdin.isTTY === true && command !== 'connect'
+// hopwire --version on a terminal shows the mark beside the version; a script reading it gets the bare version
+const versionOnly = argv.length === 1 && argv[0] === '--version'
 
 const screen =
     color || colorErrors
@@ -42,11 +44,12 @@ const out = (text: string): void => {
 
 // The newest exchange that came in, for the r key; a replay is not one, so r keeps sending the same request
 let last: CapturedExchange | null = null
+let markShown = false
 
 await main({
     argv,
     env: process.env,
-    print: (line) => out(color && screen !== null ? screen.render(line) : line),
+    print: (line) => out(color && screen !== null ? (versionOnly ? screen.markBlock() : screen.render(line)) : line),
     error: (line) => {
         quiet()
         process.stderr.write(`${line}\n`)
@@ -66,6 +69,11 @@ await main({
     promptLine: process.stdin.isTTY
         ? (question, stop) => {
               quiet()
+              // hopwire init: the mark above its first question
+              if (colorErrors && screen !== null && !markShown) {
+                  markShown = true
+                  process.stderr.write(`${screen.markBlock()}\n\n`)
+              }
               return promptLine(question, process.stdin, process.stderr, stop)
           }
         : undefined,

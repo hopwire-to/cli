@@ -26,6 +26,8 @@ export interface Palette {
     blue: Tone
     /** Secondary text */
     muted: Tone
+    /** The rabbit: green on dark, the terminal's own text colour (ink) on light, as the brand book has it */
+    mark: Tone | null
     ok: Tone
     info: Tone
     warn: Tone
@@ -38,6 +40,7 @@ const DARK: Palette = {
     cyan: { rgb: [0x00, 0xf0, 0xff], basic: '36' },
     blue: { rgb: [0x0a, 0x5c, 0xff], basic: '34' },
     muted: { rgb: [0x94, 0xa3, 0xb8], basic: '2' },
+    mark: { rgb: [0x00, 0xff, 0x66], basic: '32' },
     ok: { rgb: [0x6e, 0xe7, 0xb7], basic: '32' },
     info: { rgb: [0x7d, 0xd3, 0xfc], basic: '36' },
     warn: { rgb: [0xfc, 0xd3, 0x4d], basic: '33' },
@@ -50,6 +53,7 @@ const LIGHT: Palette = {
     cyan: { rgb: [0x00, 0x6e, 0x7a], basic: '36' },
     blue: { rgb: [0x0a, 0x5c, 0xff], basic: '34' },
     muted: { rgb: [0x47, 0x55, 0x69], basic: '2' },
+    mark: null,
     ok: { rgb: [0x06, 0x5f, 0x46], basic: '32' },
     info: { rgb: [0x07, 0x59, 0x85], basic: '36' },
     warn: { rgb: [0x92, 0x40, 0x0e], basic: '33' },
@@ -112,6 +116,19 @@ const WARNING_LABELS = new Set(['Notice', 'Limit'])
 
 /** The line every tunnel prints after its facts, in the words of output.ts. */
 const WAITING_LINE = 'Requests appear below as they arrive: method, path, status, duration. Press Ctrl+C to stop.'
+
+/**
+ * The rabbit of docs/brand/logo/hopwire-mark-green.svg: its paths sampled and traced in Braille dots (2 by 4 dots per
+ * cell), 6 rows high. Smaller it no longer reads as the rabbit. A single dotted line, never filled, as the brand asks.
+ */
+export const MARK = [
+    '       ⢻⡙⠲⣄',
+    '        ⠓⢦⣈⠧⣄⣀',
+    '  ⡖⢲⠴⠚⠉⠉⠑⠲⠞  ⠈⢳',
+    '  ⠉⡏  ⡄    ⣠⠖⠒⠋',
+    '⢀⡖⠚⣁⣀⡼⠁⠒⠒⠒⠲⢬⣙⠲⡄',
+    '⣞⡼⠉⠁        ⠈⠙⠁',
+]
 
 /** A line for the dot of a mode or a source. */
 const DOT = '●'
@@ -182,7 +199,14 @@ export class TerminalScreen {
         if (label !== undefined && label.length === LABEL_WIDTH) {
             const name = label.trimEnd()
             this.seen.add(name)
-            const header = name === 'Mode' && !this.headerShown ? this.header() : ''
+            // A tunnel gets the one-line header, a login that just went through the mark
+            const header = this.headerShown
+                ? ''
+                : name === 'Mode'
+                  ? this.header()
+                  : name === 'Logged in'
+                    ? `${this.markBlock()}\n\n`
+                    : ''
             return header + this.fact(name, line.slice(LABEL_WIDTH))
         }
 
@@ -205,6 +229,26 @@ export class TerminalScreen {
         this.headerShown = true
         const { look } = this
         return `${paint(look, DOT, look.palette.green)} ${paint(look, 'hopwire', null, true)} ${paint(look, this.options.version, look.palette.muted)}\n\n`
+    }
+
+    /**
+     * The mark with the name and the version beside it, for the moments a person meets the CLI rather than the
+     * traffic: hopwire --version, hopwire init and a login that went through. Tunnels keep the one-line header.
+     */
+    markBlock(): string {
+        this.headerShown = true
+        const { look } = this
+        const width = Math.max(...MARK.map((row) => row.length))
+        const beside: Record<number, string> = {
+            2: `${paint(look, 'hopwire', null, true)} ${paint(look, this.options.version, look.palette.muted)}`,
+            3: paint(look, 'HTTP and webhook gateway', look.palette.muted),
+        }
+        return MARK.map((row, index) => {
+            const text = beside[index]
+            return text === undefined
+                ? paint(look, row, look.palette.mark)
+                : `${paint(look, row.padEnd(width), look.palette.mark)}   ${text}`
+        }).join('\n')
     }
 
     /** A line of facts: the label in bold, the value wrapped under itself. */
