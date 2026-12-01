@@ -80,7 +80,7 @@ Profile      default (current; hopwire profiles lists them, hopwire login --prof
 
 What it does:
 
-- It shows a code and opens the page `/cli-login` of the control plane in your browser. Sign in there if you are not, type the code and approve it. The page says which organisation the new token acts in: your current one, which you can switch at the top first. The code works for 10 minutes, and only on that page: the page never takes it from a link, so approve only a code your own `hopwire login` just showed you.
+- It shows a code and opens the page `/cli-login` of the control plane in your browser. Sign in there if you are not, type the code and approve it. The page says which organisation the new token acts in; if you are in several, you choose one there (none is preselected). The code works for 10 minutes, and only on that page: the page never takes it from a link, so approve only a code your own `hopwire login` just showed you.
 - Over SSH, without a display, or with `--no-browser` it opens nothing: open the printed page on any device where you can sign in.
 - The control plane then creates an ordinary API token named `CLI login <date>`, listed on the API tokens page where you can revoke it. Deny on the page, and the CLI stops without a token.
 - With `--token` it asks for a token you created on the API tokens page instead, without showing what you type. In a script or CI job there is no terminal, so neither way works there: pass the token in `HOPWIRE_TOKEN`:
