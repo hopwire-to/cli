@@ -65,6 +65,42 @@ describe('redaction for agents', () => {
         ])
     })
 
+    it('redacts HMAC and sig headers of providers whose names say neither signature nor token', () => {
+        expect(
+            redactHeaders([
+                ['X-Shopify-Hmac-SHA256', 'u7axUn+ZEDHeici6AV8gn26/Wl2inmBlDRMn04IOTJ0='],
+                ['PAYPAL-TRANSMISSION-SIG', 'c2FtcGxl'],
+                ['PAYPAL-TRANSMISSION-ID', '00000000-0000-0000-0000-sample000001'],
+                ['X-Signal', 'on'],
+            ])
+        ).toEqual([
+            ['X-Shopify-Hmac-SHA256', '[redacted, 44 chars]'],
+            ['PAYPAL-TRANSMISSION-SIG', '[redacted, 8 chars]'],
+            ['PAYPAL-TRANSMISSION-ID', '00000000-0000-0000-0000-sample000001'],
+            ['X-Signal', 'on'],
+        ])
+        expect(redactPath('/auth/install?shop=a.myshopify.com&hmac=abc&timestamp=1764490817')).toBe(
+            '/auth/install?shop=a.myshopify.com&hmac=[redacted, 3 chars]&timestamp=1764490817'
+        )
+    })
+
+    it('keeps the timestamp of a semicolon-separated signature and of a timestamp header of its own', () => {
+        expect(
+            redactHeaders([
+                ['Paddle-Signature', 'ts=1764490817;h1=abcdef'],
+                ['X-Signature-Ed25519', 'a1b2c3'],
+                ['X-Signature-Timestamp', '1764490817'],
+                // A timestamp header that is not digits only is redacted like the rest
+                ['X-Signature-Timestamp', '1764490817; secret'],
+            ])
+        ).toEqual([
+            ['Paddle-Signature', 'ts=1764490817;h1=[redacted, 6 chars]'],
+            ['X-Signature-Ed25519', '[redacted, 6 chars]'],
+            ['X-Signature-Timestamp', '1764490817'],
+            ['X-Signature-Timestamp', '[redacted, 18 chars]'],
+        ])
+    })
+
     it('redacts an authorization header without a scheme as a whole', () => {
         expect(redactHeaders([['authorization', 'opaque']])).toEqual([['authorization', '[redacted, 6 chars]']])
     })

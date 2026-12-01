@@ -12,11 +12,15 @@ export const REDACTION_MARKER = '[redacted'
 /** Headers that are always redacted, besides the names that match SENSITIVE_NAME */
 const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key'])
 
-/** Names of headers that carry credentials or signatures */
-const SENSITIVE_NAME = /(token|secret|signature|password|passwd|session|api[-_]?key|auth)/i
+/**
+ * Names of headers that carry credentials or signatures. `hmac` covers Shopify's `X-Shopify-Hmac-SHA256`; `sig` as a
+ * word of its own covers PayPal's `PAYPAL-TRANSMISSION-SIG` (and not names such as `x-signal`).
+ */
+const SENSITIVE_NAME = /(token|secret|signature|password|passwd|session|api[-_]?key|auth|hmac|(?:^|[-_])sig(?:[-_]|$))/i
 
 /** Names of query parameters, form fields and JSON keys: the header names plus payment data */
-const SENSITIVE_FIELD = /(token|secret|signature|password|passwd|session|api[-_]?key|auth|card|cvc|cvv|iban)/i
+const SENSITIVE_FIELD =
+    /(token|secret|signature|password|passwd|session|api[-_]?key|auth|hmac|(?:^|[-_])sig(?:[-_]|$)|card|cvc|cvv|iban)/i
 
 /** What is shown instead of a value: its length, nothing of its content. */
 export function redacted(value: string): string {
@@ -42,6 +46,10 @@ export function redactHeaders(headers: HeaderList): HeaderList {
             return [name, value]
         }
         const lower = name.toLowerCase()
+        // the time of a signature in a header of its own (Discord's X-Signature-Timestamp): digits only, no secret
+        if (lower.endsWith('timestamp') && /^\d{1,13}$/.test(value)) {
+            return [name, value]
+        }
         if (lower === 'authorization' || lower === 'proxy-authorization') {
             const scheme = /^([A-Za-z][A-Za-z0-9!#$%&'*+.^_`|~-]*) +(.*)$/s.exec(value)
             if (scheme?.[1] !== undefined && scheme[2] !== undefined) {
@@ -59,12 +67,14 @@ export function redactHeaders(headers: HeaderList): HeaderList {
 const SIGNATURE_TIME_PARTS = new Set(['t', 'ts', 'timestamp'])
 
 /**
- * A signature header of `name=value` parts separated by commas (Stripe's `t=…,v1=…`, GitHub's `sha256=…`) with every
- * value redacted but a timestamp, so an agent can tell whether a provider's tolerance has passed before it replays.
- * Null when the value has another form; the caller then redacts it as a whole.
+ * A signature header of `name=value` parts separated by commas or semicolons (Stripe's `t=…,v1=…`, GitHub's
+ * `sha256=…`, Paddle's `ts=…;h1=…`) with every value redacted but a timestamp, so an agent can tell whether a
+ * provider's tolerance has passed before it replays. Null when the value has another form; the caller then redacts it
+ * as a whole.
  */
 function redactSignature(value: string): string | null {
-    const parts = value.split(',')
+    const separator = value.includes(',') ? ',' : ';'
+    const parts = value.split(separator)
     const shown: string[] = []
     for (const part of parts) {
         const match = /^(\s*)([A-Za-z0-9_-]{1,32})=(.*)$/s.exec(part)
@@ -75,7 +85,7 @@ function redactSignature(value: string): string | null {
         const isTime = SIGNATURE_TIME_PARTS.has(key.toLowerCase()) && /^\d{1,13}$/.test(inner)
         shown.push(`${space}${key}=${isTime ? inner : redacted(inner)}`)
     }
-    return shown.join(',')
+    return shown.join(separator)
 }
 
 /** A path with the values of sensitive query parameters redacted; the rest is kept as it was written. */
