@@ -6,7 +6,8 @@ import { formatExchange } from './output.js'
 import { promptHidden, promptLine } from './prompt.js'
 import { copyToClipboard, replayThroughInspector, shortcutTarget, startShortcuts } from './shortcuts.js'
 import { wantsColor } from './style.js'
-import { STARTING, Spinner, TerminalScreen, terminalLook } from './terminal.js'
+import { LiveFeed } from './live.js'
+import { STARTING, Spinner, TerminalScreen, hopFrames, terminalLook } from './terminal.js'
 import { readVersion } from './version.js'
 
 const argv = process.argv.slice(2)
@@ -37,22 +38,61 @@ const spinner =
 spinner?.start()
 const quiet = (): void => spinner?.stop()
 
+// A tunnel's feed on a colour terminal: rows scroll above a status line that stays put
+const live =
+    tunnel && color && screen !== null
+        ? new LiveFeed(screen, process.stdout, () => process.stdout.columns ?? 100)
+        : null
+process.once('exit', () => live?.stop())
+
 const out = (text: string): void => {
     quiet()
-    process.stdout.write(`${text}\n`)
+    if (live === null) {
+        process.stdout.write(`${text}\n`)
+    } else {
+        live.write(text)
+    }
 }
 
-// The newest exchange that came in, for the r key; a replay is not one, so r keeps sending the same request
+/**
+ * The rabbit hops into its place once, about a third of a second, before the mark is drawn: on --version and after a
+ * login. Not on CI, and never where there is no colour. The wait blocks the process on purpose: nothing else runs yet.
+ */
+const hop = (): void => {
+    if (!color || process.env.CI !== undefined) {
+        return
+    }
+    const pause = new Int32Array(new SharedArrayBuffer(4))
+    const height = 6
+    for (const frame of hopFrames(look)) {
+        process.stdout.write(`${frame}\n`)
+        Atomics.wait(pause, 0, 0, 60)
+        // Back to the first line of the frame, and away with it
+        process.stdout.write(`\u001b[${height}A\r\u001b[J`)
+    }
+}
+
+// Without the live feed (no colour), the newest exchange is still noted for the r key
 let last: CapturedExchange | null = null
 let markShown = false
 
 await main({
     argv,
     env: process.env,
-    print: (line) => out(color && screen !== null ? (versionOnly ? screen.markBlock() : screen.render(line)) : line),
+    print: (line) => {
+        if (color && screen !== null && (versionOnly || line.startsWith('Logged in '))) {
+            hop()
+        }
+        out(color && screen !== null ? (versionOnly ? screen.markBlock() : screen.render(line)) : line)
+    },
     error: (line) => {
         quiet()
-        process.stderr.write(`${line}\n`)
+        const write = (): unknown => process.stderr.write(`${line}\n`)
+        if (live === null) {
+            write()
+        } else {
+            live.around(write)
+        }
     },
     on: (signal, listener) => process.on(signal, listener),
     exit: (code) => process.exit(code),
@@ -83,15 +123,25 @@ await main({
     exchange:
         color || keys
             ? (exchange, label = '') => {
+                  quiet()
                   if (exchange.source !== 'replay') {
                       last = exchange
                   }
-                  out(color && screen !== null ? screen.row(exchange, label) : `${label}${formatExchange(exchange)}`)
+                  if (live !== null) {
+                      live.exchange(exchange, label)
+                  } else {
+                      out(
+                          color && screen !== null ? screen.row(exchange, label) : `${label}${formatExchange(exchange)}`
+                      )
+                  }
               }
             : undefined,
     started: (running) => {
         quiet()
         const target = shortcutTarget(running)
+        if (target !== null) {
+            live?.start()
+        }
         if (!keys || target === null) {
             return
         }
@@ -99,7 +149,10 @@ await main({
             out(color && screen !== null ? screen.say(text, problem) : text)
         startShortcuts(process.stdin, {
             target,
-            lastExchange: () => last,
+            lastExchange: () => (live === null ? last : live.target()),
+            move: live === null ? undefined : (step) => live.move(step),
+            unpick: live === null ? undefined : () => live.unpick(),
+            details: live === null ? undefined : () => live.details(target.inspectorUrl !== null),
             say,
             openBrowser: (url) => openBrowser(url),
             copy: (text) => copyToClipboard(text, (escape) => process.stdout.write(escape)),

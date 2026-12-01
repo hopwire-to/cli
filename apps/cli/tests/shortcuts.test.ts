@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { CapturedExchange } from '@hopwire/protocol'
 import type { Running } from '../src/cli.js'
 import {
+    KEYS_HELP,
     copyToClipboard,
+    keysOf,
     replayThroughInspector,
     shortcutTarget,
     startShortcuts,
@@ -146,6 +148,49 @@ describe('the keys of a running tunnel', () => {
         // Not one action is reached: nothing is read from such an input
         startShortcuts(keys, {} as ShortcutActions)
         expect(keys.raw).toEqual([])
+    })
+})
+
+describe('picking and unfolding a request', () => {
+    it('splits terminal input into keys, an arrow being one', () => {
+        expect(keysOf('a\u001b[Ab\u001b\r')).toEqual(['a', '\u001b[A', 'b', '\u001b', '\r'])
+    })
+
+    it('moves with the arrows, unfolds with Enter, lets go with Escape and opens the pick with i', () => {
+        const calls: string[] = []
+        const { keys, said } = setup({
+            move: (step) => calls.push(`move ${step}`),
+            unpick: () => calls.push('unpick'),
+            details: () => {
+                calls.push('details')
+                return calls.length < 5
+            },
+            openBrowser: (url) => {
+                calls.push(`open ${url}`)
+                return true
+            },
+        })
+        keys.type('\u001b[A\u001b[B')
+        keys.type('\r')
+        keys.type('\u001b')
+        keys.type('i')
+        keys.type('\r')
+
+        expect(calls).toEqual([
+            'move -1',
+            'move 1',
+            'details',
+            'unpick',
+            'open http://127.0.0.1:4040/key/#exchange=ex%2F1',
+            'details',
+        ])
+        expect(said).toContainEqual(['No request has come in yet.', true])
+    })
+
+    it('lists every key on ?', () => {
+        const { keys, said } = setup()
+        keys.type('?')
+        expect(said).toEqual([[KEYS_HELP, false]])
     })
 })
 

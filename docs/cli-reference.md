@@ -186,15 +186,22 @@ Notice       Teammates who watch this log see new entries of laravel.log. Logs o
 
 After the startup lines Hopwire prints a short `Next steps` block: where to send requests, what to send to whom (the public URL, or the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in) and a link to the guide for that mode. `hopwire up`, `hopwire connect`, `hopwire watch` and `hopwire login` end with such a block too. In a terminal Hopwire shows a spinner while the tunnel starts, colours labels and status codes, makes URLs clickable where the terminal supports links, and shows each request as a row with time, method, path, status, duration, response size and where it came from (`local`, `p2p`, `public`, `replay`; `ws` for a WebSocket); set the environment variable `NO_COLOR` to turn that off. Output that is piped or written to a file is always plain text.
 
-While `hopwire http`, `hopwire up` or `hopwire watch` runs in a terminal, single keys act on it:
+While `hopwire http`, `hopwire up` or `hopwire watch` runs in a terminal, a status line stays under the requests: how many came in, how many ended in 4xx or 5xx, the median and slowest duration, a sparkline of the last minute, whether the edge connection stands (public tunnels) and how many teammates are watching or connected (shared tunnels). A request a webhook provider sent (Stripe, GitHub, GitLab, Shopify, Slack, Linear, Paddle, PayPal, Twilio, Svix) shows the provider and the event next to its path, read from its headers and body on your machine. Under a replay a line says what changed against the original: status, body and duration.
+
+Single keys act on the running tunnel:
 
 | Key | What it does |
 |-----|--------------|
+| ↑ and ↓ | Pick a request; the status line names it. ↓ past the newest follows new requests again, and so does Esc |
+| Enter | Shows the picked request (or the newest) under the feed: headers and body of request and response. Values of `Authorization`, `Cookie` and similar headers are shortened, since the terminal keeps its scrollback |
+| `i` | Opens the picked request in the inspector |
+| `r` | Replays the picked request (or the newest), as the inspector's Replay button does |
 | `o` | Opens the inspector in your browser |
 | `c` | Copies the public URL (a tunnel with a public URL only) |
-| `r` | Replays the last request that came in, as the inspector's Replay button does |
 | `q` or Ctrl+C | Stops, as Ctrl+C always does |
 | `?` | Lists the keys |
+
+A shared tunnel also prints a `Peer` line when a teammate starts or stops watching the log, or connects with `hopwire connect`, with the start and end of the key of their machine (what `hopwire id` prints there).
 
 After startup, one line per exchange: method, path, status, duration.
 

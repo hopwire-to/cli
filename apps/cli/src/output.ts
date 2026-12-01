@@ -128,6 +128,26 @@ export function formatLogNotice(serviceName: string, line: string, services = 1)
     return `Logs         ${services > 1 ? `${printable(serviceName)}/` : ''}${printable(line)}`
 }
 
+/** The label of a line about a teammate coming or going. */
+export const PEER_LABEL = 'Peer         '
+
+/**
+ * One line for a teammate who starts or stops watching the log or reaching the service, by the start and end of the
+ * key of their machine (what "hopwire id" prints on their side).
+ */
+export function formatPeerEvent(event: {
+    type: 'watching' | 'stopped_watching' | 'connected' | 'disconnected'
+    key: string
+}): string {
+    const what = {
+        watching: 'is watching the log',
+        stopped_watching: 'stopped watching',
+        connected: 'connected (hopwire connect)',
+        disconnected: 'disconnected',
+    }[event.type]
+    return `${PEER_LABEL}${shortKey(event.key)} ${what}`
+}
+
 /** One line for a change of the list of a tunnel shared with --team. */
 export function formatTeamEvent(event: TeamEvent, organisation: string): string {
     switch (event.type) {

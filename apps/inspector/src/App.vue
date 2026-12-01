@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConnectingState from './components/ConnectingState.vue'
 import EmptyState from './components/EmptyState.vue'
 import ExchangeDetail from './components/ExchangeDetail.vue'
@@ -7,6 +7,7 @@ import ExchangeList from './components/ExchangeList.vue'
 import LogPane from './components/LogPane.vue'
 import StatusBar from './components/StatusBar.vue'
 import { useTraffic } from './composables/useTraffic'
+import { exchangeFromHash } from './lib/deep-link'
 import { itemsOf, type LogItem } from './lib/log-entries'
 import { recordKey, serviceNames } from './lib/records'
 import { sessionKey } from './lib/ws-messages'
@@ -80,7 +81,28 @@ const originalLoaded = computed(() => {
     return original !== undefined && records.value.some((record) => record.exchange.id === original)
 })
 
-onMounted(start)
+/** The exchange a link from the terminal names (#exchange=<id>): opened as soon as it is in the list */
+const linked = ref<string | null>(exchangeFromHash(window.location.hash))
+watch(
+    [records, linked],
+    () => {
+        const id = linked.value
+        if (id !== null && records.value.some((record) => record.exchange.id === id)) {
+            selectById(id)
+            linked.value = null
+        }
+    },
+    { immediate: true }
+)
+const onHashChange = (): void => {
+    linked.value = exchangeFromHash(window.location.hash)
+}
+
+onMounted(() => {
+    window.addEventListener('hashchange', onHashChange)
+    start()
+})
+onBeforeUnmount(() => window.removeEventListener('hashchange', onHashChange))
 </script>
 
 <template>

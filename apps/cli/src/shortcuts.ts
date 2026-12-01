@@ -43,8 +43,14 @@ export interface KeyInput {
 
 export interface ShortcutActions {
     target: ShortcutTarget
-    /** The newest exchange that came in (replays left out); null before the first */
+    /** The exchange r, Enter and i act on: the row picked with the arrows, else the newest that came in */
     lastExchange: () => CapturedExchange | null
+    /** Moves the pick a row up (-1) or down (+1) */
+    move?: (step: -1 | 1) => void
+    /** Follows the newest row again */
+    unpick?: () => void
+    /** Unfolds the picked row under the feed; false when there is none yet */
+    details?: () => boolean
     /** Tells the user what a key did; `problem` when it could not */
     say: (text: string, problem?: boolean) => void
     openBrowser: (url: string) => boolean
@@ -56,6 +62,27 @@ export interface ShortcutActions {
 }
 
 const CTRL_C = '\u0003'
+
+/** The keys in a chunk of terminal input: an arrow arrives as one escape sequence, Escape alone as ESC. */
+export function keysOf(chunk: string): string[] {
+    const keys: string[] = []
+    for (let index = 0; index < chunk.length;) {
+        // eslint-disable-next-line no-control-regex -- an escape sequence starts with ESC
+        const sequence = /^\u001b\[[0-9;]*[A-Za-z~]/.exec(chunk.slice(index))
+        if (sequence !== null) {
+            keys.push(sequence[0])
+            index += sequence[0].length
+        } else {
+            keys.push(chunk[index] ?? '')
+            index += 1
+        }
+    }
+    return keys
+}
+
+/** What ? lists. */
+export const KEYS_HELP =
+    '\u2191\u2193 pick a request, enter shows it, i opens it in the inspector, r replays it, o inspector, c copy the public URL, q quit'
 
 /**
  * Reads single keys while a tunnel runs: o opens the inspector, c copies the public URL, r replays the newest
@@ -70,8 +97,38 @@ export function startShortcuts(input: KeyInput, actions: ShortcutActions): () =>
     const { target, say } = actions
 
     const onData = (chunk: string): void => {
-        for (const key of chunk) {
+        for (const key of keysOf(chunk)) {
             switch (key) {
+                case '\u001b[A':
+                    actions.move?.(-1)
+                    break
+                case '\u001b[B':
+                    actions.move?.(1)
+                    break
+                case '\u001b':
+                    actions.unpick?.()
+                    break
+                case '\r':
+                case '\n':
+                    if (actions.details !== undefined && !actions.details()) {
+                        say('No request has come in yet.', true)
+                    }
+                    break
+                case 'i': {
+                    const picked = actions.lastExchange()
+                    if (target.inspectorUrl === null) {
+                        say('There is no inspector in this run (--no-inspect).', true)
+                    } else if (picked === null) {
+                        say('No request has come in yet.', true)
+                    } else {
+                        // The inspector opens the exchange named after the #; the fragment never leaves the browser
+                        const url = `${target.inspectorUrl}/#exchange=${encodeURIComponent(picked.id)}`
+                        if (!actions.openBrowser(url)) {
+                            say(`Open ${url} in your browser.`)
+                        }
+                    }
+                    break
+                }
                 case CTRL_C:
                 case 'q':
                     actions.interrupt()
@@ -114,7 +171,7 @@ export function startShortcuts(input: KeyInput, actions: ShortcutActions): () =>
                 }
                 case '?':
                 case 'h':
-                    say('o open the inspector, c copy the public URL, r replay the last request, q quit')
+                    say(KEYS_HELP)
                     break
                 default:
                     break

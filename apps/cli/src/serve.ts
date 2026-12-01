@@ -97,6 +97,8 @@ export interface ServeOptions {
     relay?: RelayOption
     /** A change of the relay after the start */
     onRelayEvent?: (event: RelayListenerEvent | { type: 'off'; problem: string }) => void
+    /** A teammate starts or stops watching the log, or reaching a service */
+    onPeerEvent?: (event: import('./p2p.js').PeerEvent) => void
     /** Bootstrap nodes of the DHT to join when sharing; undefined is the public DHT */
     bootstrap?: BootstrapNode[]
     /** --force: stop the tunnel that holds the data directory (SIGINT, as Ctrl+C does) and take it */
@@ -335,6 +337,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 signal: options.signal,
                 relay: relaySetup,
                 onRelayEvent: options.onRelayEvent,
+                onPeerEvent: options.onPeerEvent,
             })
             supervisor.add('p2p', () => sharing.close())
             peerKey = sharing.peerKey

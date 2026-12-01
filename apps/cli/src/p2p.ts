@@ -105,7 +105,21 @@ export interface SharingOptions extends P2pNetwork {
     relay?: RelaySetup
     /** What happens to the relay: its listen socket, the first relayed connection, a relay that is off for good */
     onRelayEvent?: (event: RelayListenerEvent | { type: 'off'; problem: string }) => void
+    /** A teammate starts or stops watching the log, or reaching a service; keys (hex) of let-in machines only */
+    onPeerEvent?: (event: PeerEvent) => void
 }
+
+/** A teammate coming or going, by the public key (hex) of their machine. */
+export interface PeerEvent {
+    type: 'watching' | 'stopped_watching' | 'connected' | 'disconnected'
+    key: string
+}
+
+/**
+ * A teammate's `hopwire connect` opens and closes streams as its HTTP connections come and go; it counts as gone only
+ * when it held none for this long.
+ */
+const PEER_GONE_MS = 15_000
 
 export interface StreamLimits {
     /** Streams of all teammates together */
@@ -194,6 +208,56 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
     let held = 0
     const heldPerPeer = new Map<string, number>()
 
+    const onPeerEvent = options.onPeerEvent ?? (() => {})
+    /** Streams of `hopwire connect` per key, and the timers that say a key is gone */
+    const connected = new Map<string, number>()
+    const goneTimers = new Map<string, NodeJS.Timeout>()
+    const connectedStream = (peer: string, socket: Duplex): void => {
+        const timer = goneTimers.get(peer)
+        if (timer !== undefined) {
+            clearTimeout(timer)
+            goneTimers.delete(peer)
+        }
+        const before = connected.get(peer) ?? 0
+        connected.set(peer, before + 1)
+        if (before === 0 && timer === undefined) {
+            onPeerEvent({ type: 'connected', key: peer })
+        }
+        socket.once('close', () => {
+            const left = (connected.get(peer) ?? 1) - 1
+            connected.set(peer, left)
+            if (left === 0) {
+                const gone = setTimeout(() => {
+                    goneTimers.delete(peer)
+                    if ((connected.get(peer) ?? 0) === 0) {
+                        connected.delete(peer)
+                        onPeerEvent({ type: 'disconnected', key: peer })
+                    }
+                }, PEER_GONE_MS)
+                gone.unref()
+                goneTimers.set(peer, gone)
+            }
+        })
+    }
+    /** Replications per watching key */
+    const watching = new Map<string, number>()
+    const watchedBy = (peer: string, connection: NoiseStream): void => {
+        const before = watching.get(peer) ?? 0
+        watching.set(peer, before + 1)
+        if (before === 0) {
+            onPeerEvent({ type: 'watching', key: peer })
+        }
+        connection.once('close', () => {
+            const left = (watching.get(peer) ?? 1) - 1
+            if (left === 0) {
+                watching.delete(peer)
+                onPeerEvent({ type: 'stopped_watching', key: peer })
+            } else {
+                watching.set(peer, left)
+            }
+        })
+    }
+
     const accept = async (stream: NoiseStream): Promise<void> => {
         const socket = toNodeDuplex(stream)
         sockets.add(socket)
@@ -259,6 +323,7 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
         }
 
         socket.write(encodeP2pPrefaceReply({ ok: true }))
+        connectedStream(peer, socket)
         // From here on the stream is an HTTP/1.1 connection of the in-process server
         watchdogs.set(socket, watchHttpConnection(socket, timeouts))
         servers.get(chosen.name)?.emit('connection', socket)
@@ -284,11 +349,12 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
             connection.destroy()
             return
         }
+        const peer = connection.remotePublicKey.toString('hex')
         if (admission === null) {
+            watchedBy(peer, connection)
             log.replicate(connection)
             return
         }
-        const peer = connection.remotePublicKey.toString('hex')
         void admission.admits(peer).then((admitted) => {
             if (connection.destroyed) {
                 return
@@ -298,6 +364,7 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
                 return
             }
             track(peer, connection)
+            watchedBy(peer, connection)
             log.replicate(connection)
         })
     }

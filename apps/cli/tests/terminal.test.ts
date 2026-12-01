@@ -4,6 +4,10 @@ import {
     MARK,
     Spinner,
     TerminalScreen,
+    bodyLines,
+    hopFrames,
+    sparkline,
+    type FeedStats,
     formatDuration,
     formatSize,
     responseSize,
@@ -107,12 +111,12 @@ describe('the lines of a start on a terminal', () => {
         const ui = screen()
         ui.render('Inspector    http://127.0.0.1:4040/key')
         expect(visible(ui.render(waiting))).toBe(
-            'Requests appear below as they arrive.\no open the inspector  ·  r replay the last request  ·  q quit'
+            'Requests appear below as they arrive.\no open the inspector  ·  r replay  ·  ↑↓ pick a request  ·  enter details  ·  ? all keys  ·  q quit'
         )
 
         const published = screen()
         published.render('Public URL   https://demo.hwr.sh')
-        expect(visible(published.render(waiting))).toContain('c copy the public URL')
+        expect(visible(published.render(waiting))).toContain('c copy the URL')
 
         expect(visible(screen({ shortcuts: false }).render(waiting))).toBe(
             'Requests appear below as they arrive.\nPress Ctrl+C to stop.'
@@ -256,5 +260,113 @@ describe('the spinner', () => {
         expect(visible(written[1] ?? '')).toBe('\r⠋ Starting')
         expect(written.at(-1)).toBe('\r\u001b[2K\u001b[?25h')
         expect(written).toHaveLength(3)
+    })
+})
+
+describe('the webhook in a row', () => {
+    it('follows the path, dimmed, and the path gives way first', () => {
+        const stripe = exchange({
+            request: {
+                method: 'POST',
+                path: '/webhooks/stripe',
+                headers: [['Stripe-Signature', 'x']],
+                bodyBase64: Buffer.from('{"type":"payment_intent.succeeded"}').toString('base64'),
+                bodyTruncated: false,
+            },
+        })
+        expect(visible(screen().row(stripe))).toContain('/webhooks/stripe  stripe payment_intent.succeeded')
+        const narrow = visible(screen({ width: () => 70 }).row(stripe))
+        expect(narrow).toContain('stripe')
+        expect(visible(screen().row(stripe)).indexOf(' 200 ')).toBe(visible(screen().row(exchange())).indexOf(' 200 '))
+    })
+})
+
+describe('the details of a request', () => {
+    const detailed = exchange({
+        request: {
+            method: 'POST',
+            path: '/hooks',
+            headers: [
+                ['Authorization', 'Bearer sk_test_EXAMPLE_0123456789'],
+                ['X-Evil', 'a\u001b]0;pwned\u0007b'],
+            ],
+            bodyBase64: Buffer.from('{"a":{"b":1}}').toString('base64'),
+            bodyTruncated: false,
+        },
+    })
+
+    it('shows headers and the JSON body indented, and shortens credentials', () => {
+        const shown = visible(screen().details(detailed, true))
+        expect(shown).toContain('Authorization: Bearer\u2026 (33 characters)')
+        expect(shown).not.toContain('sk_test_EXAMPLE')
+        expect(shown).toContain('"a": {')
+        expect(shown).toContain('    "b": 1')
+        expect(shown).toContain('Response 200')
+        expect(shown).toContain('i opens this request in the inspector')
+    })
+
+    it('lets no control character of a header through', () => {
+        const shown = screen().details(detailed, false)
+        expect(shown).not.toContain('\u0007')
+        expect(visible(shown)).toContain('\\u{001b}')
+        expect(visible(shown)).toContain('the full request is in the traffic log')
+    })
+
+    it('reads a body as JSON, text or binary', () => {
+        expect(bodyLines(Buffer.from('[1,2]'), false)).toEqual(['[', '  1,', '  2', ']'])
+        expect(bodyLines(Buffer.from('{"cut'), true)).toEqual(['{"cut'])
+        expect(bodyLines(Buffer.from('a\r\nb'), false)).toEqual(['a', 'b'])
+        expect(bodyLines(Buffer.from([0, 1, 2, 255]), false)).toEqual(['binary, 4 B'])
+    })
+})
+
+describe('the status line', () => {
+    const stats: FeedStats = {
+        requests: 12,
+        clientErrors: 2,
+        serverErrors: 1,
+        median: 12,
+        slowest: 1300,
+        perBucket: [0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 2, 6],
+        pulse: true,
+        edge: true,
+        teammates: 2,
+        selected: null,
+    }
+
+    it('shows what came in, how fast and the connection', () => {
+        expect(visible(screen().statusLine(stats, 200))).toBe(
+            '\u25cf 12 requests  \u2502  2 \u00d7 4xx 1 \u00d7 5xx  \u2502  median 12 ms  slowest 1.3 s  \u2502  \u2581\u2581\u2583\u2585\u2581\u2581\u2581\u2581\u2581\u2581\u2584\u2588  \u2502  \u25cf edge  \u2502  \u25cf 2 teammates  \u2502  \u2191\u2193 select'
+        )
+    })
+
+    it('never gets wider than the terminal', () => {
+        for (const columns of [30, 50, 80, 100]) {
+            expect(visible(screen().statusLine(stats, columns)).length).toBeLessThan(columns)
+        }
+    })
+
+    it('names the picked row early', () => {
+        const picked = visible(screen().statusLine({ ...stats, selected: exchange({}, 500) }, 80))
+        expect(picked).toMatch(
+            /^\u25cf 12 requests {2}\u2502 {2}2 \u00d7 4xx 1 \u00d7 5xx {2}\u2502 {2}\u25b8 POST \/hooks 500/
+        )
+    })
+
+    it('scales the sparkline to its largest bucket', () => {
+        expect(sparkline([0, 1, 7])).toBe('\u2581\u2582\u2588')
+        expect(sparkline([0, 0])).toBe('\u2581\u2581')
+    })
+})
+
+describe('the hop', () => {
+    it('brings the rabbit in from the left, in the air in between, never taller than the mark', () => {
+        const frames = hopFrames(terminalLook({})).map(visible)
+        expect(frames).toHaveLength(5)
+        for (const frame of frames) {
+            expect(frame.split('\n')).toHaveLength(MARK.length)
+        }
+        expect(frames.at(-1)?.split('\n')[0]).toBe(MARK[0]?.slice(1))
+        expect(frames[1]?.split('\n')[0]).toBe(MARK[1]?.slice(9))
     })
 })

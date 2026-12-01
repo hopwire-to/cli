@@ -21,6 +21,7 @@ import {
     joinLog,
     selectService,
     startSharing,
+    type PeerEvent,
     type Sharing,
     type StreamLimits,
     type StreamTimeouts,
@@ -469,6 +470,41 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         expect(await ended).toBe('{"ok":true}\n')
         expect(Date.now() - started).toBeLessThan(5_000)
         expect(seen.api).toHaveLength(0)
+    })
+
+    it('reports teammates who start and stop watching the log, and who connect to a service', async () => {
+        const events: PeerEvent[] = []
+        sharing = await startSharing({
+            identity,
+            log,
+            services,
+            allow: null,
+            bootstrap: testnet.bootstrap,
+            onPeerEvent: (event) => events.push(event),
+        })
+
+        // hopwire connect: one stream with a request
+        const caller = keyPairFromSeed(Buffer.alloc(32, 9))
+        const { socket, ended } = rawStream(caller)
+        socket.write('{"v":1,"service":"api"}\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
+        await ended
+        await expect.poll(() => events).toContainEqual({ type: 'connected', key: caller.publicKey.toString('hex') })
+
+        // hopwire watch: a replication connection, then gone again
+        const watcherKey = keyPairFromSeed(Buffer.alloc(32, 6))
+        const watcher = await ExchangeLog.open(path.join(dir, 'watcher-store'))
+        cleanup.push(() => watcher.close())
+        const copy = await watcher.openRemote(log.key)
+        cleanup.push(() => copy.close())
+        const joined = await joinLog({ identity: watcherKey, log: copy, bootstrap: testnet.bootstrap })
+        const watching = { type: 'watching', key: watcherKey.publicKey.toString('hex') }
+        await expect.poll(() => events, { timeout: 20_000 }).toContainEqual(watching)
+        await joined.close()
+        await expect
+            .poll(() => events, { timeout: 20_000 })
+            .toContainEqual({ type: 'stopped_watching', key: watcherKey.publicKey.toString('hex') })
+        // A key is reported once while it is there, not once per connection
+        expect(events.filter((event) => event.type === 'watching')).toHaveLength(1)
     })
 
     it('offers only the shared log on a replication connection, not the other logs in the same store', async () => {

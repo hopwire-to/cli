@@ -1,6 +1,7 @@
 import type { CapturedExchange } from '@hopwire/protocol'
 import { printable } from './output.js'
 import { decorate } from './style.js'
+import { recogniseWebhook } from './webhook.js'
 
 /**
  * How the CLI looks on a terminal. The commands print plain lines and hand over each exchange as data; this turns them
@@ -129,6 +130,28 @@ export const MARK = [
     '⢀⡖⠚⣁⣀⡼⠁⠒⠒⠒⠲⢬⣙⠲⡄',
     '⣞⡼⠉⠁        ⠈⠙⠁',
 ]
+
+/** The hop: how far the rabbit still is from its place (columns cut on the left) and whether it is in the air. */
+const HOP: ReadonlyArray<readonly [number, boolean]> = [
+    [12, false],
+    [9, true],
+    [6, true],
+    [3, true],
+    [1, false],
+]
+
+/**
+ * The frames of the rabbit hopping into its place, each as many lines as the mark: it comes in from the left, the
+ * middle frames one row up (in the air). The last frame is the mark itself, drawn by markBlock.
+ */
+export function hopFrames(look: TerminalLook): string[] {
+    const tone = look.palette.mark
+    return HOP.map(([cut, air]) => {
+        const rows = MARK.map((row) => row.slice(cut))
+        const lifted = air ? [...rows.slice(1), ''] : rows
+        return lifted.map((row) => paint(look, row, tone)).join('\n')
+    })
+}
 
 /** A line for the dot of a mode or a source. */
 const DOT = '●'
@@ -295,12 +318,12 @@ export class TerminalScreen {
             keys.push(['o', 'open the inspector'])
         }
         if (this.seen.has('Public URL')) {
-            keys.push(['c', 'copy the public URL'])
+            keys.push(['c', 'copy the URL'])
         }
         if (this.seen.has('Inspector')) {
-            keys.push(['r', 'replay the last request'])
+            keys.push(['r', 'replay'])
         }
-        keys.push(['q', 'quit'])
+        keys.push(['\u2191\u2193', 'pick a request'], ['enter', 'details'], ['?', 'all keys'], ['q', 'quit'])
         return keys
             .map(([key, what]) => `${paint(look, key, null, true)} ${paint(look, what, look.palette.muted)}`)
             .join(paint(look, '  ·  ', look.palette.muted))
@@ -327,7 +350,16 @@ export class TerminalScreen {
         // The tag column has one width whatever the tag, so the paths of all rows end in the same column
         const fixed = label.length + (wide ? 10 : 0) + 8 + 2 + 3 + 7 + (wide ? 9 : 0) + 2 + TAG_WIDTH
         const pathWidth = Math.max(this.width - fixed - 1, 12)
-        const shown = truncate(printable(request.path), pathWidth).padEnd(pathWidth)
+        const path = printable(request.path)
+        // The webhook after the path, dimmed; the path gives way first, down to a third of the column
+        const webhook = recogniseWebhook(exchange)
+        const named =
+            webhook === null ? '' : printable(`${webhook.provider}${webhook.event === null ? '' : ` ${webhook.event}`}`)
+        const room = named === '' ? pathWidth : Math.max(Math.floor(pathWidth / 3), pathWidth - named.length - 2)
+        const cutPath = truncate(path, room)
+        const cutName = named === '' ? '' : truncate(named, Math.max(pathWidth - cutPath.length - 2, 0))
+        const pad = ' '.repeat(Math.max(pathWidth - cutPath.length - (cutName === '' ? 0 : cutName.length + 2), 0))
+        const shown = `${cutPath}${cutName === '' ? '' : `  ${paint(look, cutName, palette.muted)}`}${pad}`
 
         const slow = response.durationMs >= 1000
         return (
@@ -356,6 +388,256 @@ export class TerminalScreen {
         const { look } = this
         return `${paint(look, '›', problem ? look.palette.err : look.palette.green, true)} ${paint(look, linkify(look, text), problem ? null : look.palette.muted)}`
     }
+
+    /**
+     * The line under a replay whose original is still known: what changed between the two. It starts under the path,
+     * so it reads as part of the row above.
+     */
+    replayNote(original: CapturedExchange, replay: CapturedExchange): string {
+        const { look } = this
+        const { palette } = look
+        const was = original.response
+        const now = replay.response
+        const status =
+            was.status === now.status
+                ? `same status ${paint(look, String(now.status), statusTone(palette, now.status))}`
+                : `${paint(look, String(was.status), statusTone(palette, was.status))} → ${paint(look, String(now.status), statusTone(palette, now.status))}`
+        const body =
+            was.bodyTruncated || now.bodyTruncated
+                ? 'body cut by the capture, not compared'
+                : was.bodyBase64 === now.bodyBase64
+                  ? 'same body'
+                  : 'body changed'
+        const time = `${formatDuration(was.durationMs)} → ${formatDuration(now.durationMs)}`
+        const indent = ' '.repeat(this.width >= 90 ? 18 : 8)
+        const muted = (text: string): string => paint(look, text, palette.muted)
+        return `${indent}${muted('↳ replay of the request at')} ${muted(clock(original.timestamp))}${muted(':')} ${status}${muted(`, ${body}, ${time}`)}`
+    }
+
+    /**
+     * An exchange unfolded under the feed: request and response with their headers and bodies. Long bodies stop after
+     * a few lines with a pointer to the inspector, and the values of headers that carry credentials are shortened,
+     * since the terminal's scrollback outlives the run. Everything passes printable(): a teammate's log is written by
+     * another machine.
+     */
+    details(exchange: CapturedExchange, inspector: boolean): string {
+        const { look } = this
+        const { palette } = look
+        const { request, response } = exchange
+        const bar = paint(look, '│', palette.muted)
+        const lines: string[] = []
+        const webhook = recogniseWebhook(exchange)
+        const title = [
+            `${paint(look, printable(request.method), null, true)} ${printable(request.path)}`,
+            ...(webhook === null
+                ? []
+                : [printable(`${webhook.provider}${webhook.event === null ? '' : ` ${webhook.event}`}`)]),
+            clock(exchange.timestamp),
+            SOURCE_WORDS[exchange.source] ?? exchange.source,
+        ]
+        lines.push(`${paint(look, '┌', palette.muted)} ${title.join(paint(look, '  ·  ', palette.muted))}`)
+        lines.push(`${bar} ${paint(look, 'Request', null, true)}`)
+        lines.push(
+            ...this.part(request.headers, request.bodyBase64, request.bodyTruncated).map((line) => `${bar}   ${line}`)
+        )
+        lines.push(
+            `${bar} ${paint(look, 'Response', null, true)} ${paint(look, String(response.status), statusTone(palette, response.status))} ${paint(look, `· ${formatDuration(response.durationMs)}`, palette.muted)}`
+        )
+        lines.push(
+            ...this.part(response.headers, response.bodyBase64, response.bodyTruncated).map(
+                (line) => `${bar}   ${line}`
+            )
+        )
+        lines.push(
+            `${paint(look, '└', palette.muted)} ${paint(look, inspector ? 'i opens this request in the inspector' : 'the full request is in the traffic log', palette.muted)}`
+        )
+        return lines.join('\n')
+    }
+
+    /** Headers and body of one side of an exchange, as lines. */
+    private part(headers: CapturedExchange['request']['headers'], bodyBase64: string, truncated: boolean): string[] {
+        const { look } = this
+        const width = this.width - 6
+        const lines: string[] = []
+        for (const [name, value] of headers.slice(0, DETAIL_HEADERS)) {
+            const shown = CREDENTIAL_HEADERS.has(name.toLowerCase()) ? hidden(value) : value
+            const label = `${printable(name)}:`
+            const room = Math.max(width - label.length - 1, 8)
+            lines.push(`${paint(look, label, look.palette.muted)} ${truncate(printable(shown), room)}`)
+        }
+        if (headers.length > DETAIL_HEADERS) {
+            lines.push(paint(look, `+ ${headers.length - DETAIL_HEADERS} more headers`, look.palette.muted))
+        }
+        const body = Buffer.from(bodyBase64, 'base64')
+        if (body.byteLength === 0) {
+            lines.push(paint(look, 'no body', look.palette.muted))
+            return lines
+        }
+        const shown = bodyLines(body, truncated)
+        const kept = shown.slice(0, DETAIL_BODY_LINES).map((line) => truncate(printable(line), width))
+        lines.push('', ...kept)
+        if (shown.length > DETAIL_BODY_LINES) {
+            lines.push(paint(look, `… ${shown.length - DETAIL_BODY_LINES} more lines`, look.palette.muted))
+        }
+        if (truncated) {
+            lines.push(
+                paint(
+                    look,
+                    'the body was longer than the capture limit; only its start was recorded',
+                    look.palette.warn
+                )
+            )
+        }
+        return lines
+    }
+
+    /**
+     * The status line under the feed: whether the tunnel is live, what came in, how fast, and the connection. Parts are
+     * dropped from the end when the terminal is narrow, so the line never wraps (it is redrawn in place).
+     */
+    statusLine(stats: FeedStats, columns: number): string {
+        const { look } = this
+        const { palette } = look
+        const muted = (text: string): string => paint(look, text, palette.muted)
+        const parts: Array<{ text: string; width: number }> = []
+        const part = (text: string, width: number): void => {
+            parts.push({ text, width })
+        }
+
+        const pulse = stats.pulse ? paint(look, DOT, palette.green) : paint(look, DOT, palette.muted)
+        part(
+            `${pulse} ${stats.requests === 1 ? '1 request' : `${stats.requests} requests`}`,
+            String(stats.requests).length + 11
+        )
+        if (stats.clientErrors > 0 || stats.serverErrors > 0) {
+            const text = [
+                ...(stats.clientErrors > 0 ? [paint(look, `${stats.clientErrors} × 4xx`, palette.warn)] : []),
+                ...(stats.serverErrors > 0 ? [paint(look, `${stats.serverErrors} × 5xx`, palette.err)] : []),
+            ].join(' ')
+            part(text, `${stats.clientErrors} x 4xx ${stats.serverErrors} x 5xx`.length)
+        }
+        // What the arrows picked comes early: it is what the user is looking at
+        if (stats.selected !== null) {
+            const sel = stats.selected
+            const label = truncate(printable(`${sel.request.method} ${sel.request.path}`), 28)
+            part(
+                `${muted('▸')} ${label} ${paint(look, String(sel.response.status), statusTone(palette, sel.response.status))} ${muted('enter details · esc')}`,
+                label.length + 26
+            )
+        }
+
+        if (stats.median !== null && stats.slowest !== null) {
+            const text = `${muted('median')} ${formatDuration(stats.median)}  ${muted('slowest')} ${formatDuration(stats.slowest)}`
+            part(text, 17 + formatDuration(stats.median).length + formatDuration(stats.slowest).length)
+        }
+        if (stats.requests > 0) {
+            part(paint(look, sparkline(stats.perBucket), palette.green), stats.perBucket.length)
+        }
+        if (stats.edge !== null) {
+            const tone = stats.edge ? palette.blue : palette.err
+            part(`${paint(look, DOT, tone)} ${stats.edge ? 'edge' : muted('edge offline')}`, stats.edge ? 6 : 14)
+        }
+        if (stats.teammates !== null) {
+            const words = stats.teammates === 1 ? '1 teammate' : `${stats.teammates} teammates`
+            part(`${paint(look, DOT, palette.cyan)} ${words}`, words.length + 2)
+        }
+        if (stats.selected === null && stats.requests > 0) {
+            part(muted('↑↓ select'), 8)
+        }
+
+        const separator = muted('  │  ')
+        let used = 0
+        const kept: string[] = []
+        for (const entry of parts) {
+            const next = used + (kept.length === 0 ? 0 : 5) + entry.width
+            if (next > columns - 1) {
+                break
+            }
+            kept.push(entry.text)
+            used = next
+        }
+        return kept.join(separator)
+    }
+}
+
+/** What the status line shows; LiveFeed keeps it. */
+export interface FeedStats {
+    requests: number
+    clientErrors: number
+    serverErrors: number
+    /** Of the last few hundred requests; null before the first */
+    median: number | null
+    slowest: number | null
+    /** Requests per bucket of the last minute, oldest first */
+    perBucket: number[]
+    /** The dot is lit for a moment after each request */
+    pulse: boolean
+    /** Whether the edge connection stands; null for a tunnel without a public URL */
+    edge: boolean | null
+    /** Teammates watching or connected now; null for a tunnel that is not shared */
+    teammates: number | null
+    /** The row picked with the arrow keys; null follows the newest */
+    selected: CapturedExchange | null
+}
+
+const SPARKS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
+
+/** Counts as a sparkline, scaled to the largest; an empty bucket is the lowest bar. */
+export function sparkline(counts: readonly number[]): string {
+    const top = Math.max(...counts, 1)
+    return counts
+        .map(
+            (count) =>
+                SPARKS[count === 0 ? 0 : Math.min(SPARKS.length - 1, Math.ceil((count / top) * (SPARKS.length - 1)))] ??
+                ''
+        )
+        .join('')
+}
+
+const SOURCE_WORDS: Record<string, string> = {
+    local: 'local',
+    p2p_peer: 'from a teammate',
+    public_edge: 'through the edge',
+    replay: 'replay',
+}
+
+/** Headers of the details block, and lines of each body, before the rest is left to the inspector. */
+const DETAIL_HEADERS = 14
+const DETAIL_BODY_LINES = 24
+
+/** Headers whose values are credentials: shown shortened in the details block. */
+const CREDENTIAL_HEADERS = new Set([
+    'authorization',
+    'proxy-authorization',
+    'cookie',
+    'set-cookie',
+    'x-api-key',
+    'api-key',
+])
+
+/** The first characters of a secret, enough to tell two apart. */
+function hidden(value: string): string {
+    return value.length <= 8 ? '••••' : `${value.slice(0, 6)}… (${value.length} characters)`
+}
+
+/**
+ * A body as lines to read: JSON indented, text as it is, anything else as its size. A JSON body cut by the capture
+ * cannot be parsed and is shown as text.
+ */
+export function bodyLines(body: Buffer, truncated: boolean): string[] {
+    const text = body.toString('utf8')
+    // Not text: invalid UTF-8 shows as replacement characters, and binary has NUL bytes
+    if (text.includes('�') || text.includes('\u0000')) {
+        return [`binary, ${formatSize({ bytes: body.byteLength, more: truncated })}`]
+    }
+    if (!truncated && /^\s*[[{]/.test(text)) {
+        try {
+            return JSON.stringify(JSON.parse(text), null, 2).split('\n')
+        } catch {
+            // Not JSON after all: shown as text
+        }
+    }
+    return text.split(/\r?\n/)
 }
 
 /** The time of day as HH:MM:SS on this machine's clock. */
