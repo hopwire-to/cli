@@ -92,6 +92,49 @@ describe('the process entry point', { timeout: 30_000 }, () => {
         expect(err).toEqual([line])
     })
 
+    it('hands a terminal the sentence and a hint of its own, and the plain line to everyone else', async () => {
+        const failures: Array<[string, string | null]> = []
+        const failure = (message: string, hint: string | null): void => {
+            failures.push([message, hint])
+        }
+        const failing = (error: Error) => ({ load: async () => ({ run: () => Promise.reject(error) }), failure })
+
+        await main(proc([], failing(new UsageError('wrong line'))))
+        await main(proc([], failing(new HopwireError('The edge is away.'))))
+        await main(proc([], failing(new Error('boom'))))
+
+        expect(failures).toEqual([
+            ['wrong line', 'Run "hopwire --help" for usage.'],
+            ['The edge is away.', 'Troubleshooting: https://hopwire.to/docs/troubleshooting'],
+            [expect.stringContaining('unexpected error'), null],
+        ])
+        expect(exits).toEqual([2, 1, 1])
+        expect(err).toEqual([])
+    })
+
+    it('tells the terminal what a command left running, and the exchanges it shows', async () => {
+        const started: unknown[] = []
+        const running = { kind: 'connect' as const, url: 'http://x', peerKey: 'k', close: () => Promise.resolve() }
+        const exchange = (): void => {}
+        let handed: unknown = null
+
+        await main(
+            proc(['connect'], {
+                started: (entry) => started.push(entry),
+                exchange,
+                load: async () => ({
+                    run: (_argv, io) => {
+                        handed = io.exchange
+                        return Promise.resolve(running)
+                    },
+                }),
+            })
+        )
+
+        expect(started).toEqual([running])
+        expect(handed).toBe(exchange)
+    })
+
     it('leaves the exit to the process when the command is done', async () => {
         await main(proc(['--version']))
 

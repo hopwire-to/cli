@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
@@ -26,7 +25,8 @@ import { ConfigError, isServiceName, loadConfig, type HopwireConfig } from './co
 import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js'
 import { loadOrCreateIdentity } from './identity.js'
 import { defaultLogName, isFollowablePath, type LogFileSpec } from './log-follow.js'
-import { DOCS_URL, printable } from './output.js'
+import { DOCS_URL, printable, type ExchangeSink } from './output.js'
+import { readVersion } from './version.js'
 import type { ControlPlaneClient } from './control-plane-client.js'
 import type { BootstrapNode } from './p2p.js'
 import type { RelayOption } from './relay.js'
@@ -236,6 +236,8 @@ export interface CliIo {
     openBrowser?: (url: string) => boolean
     /** Standard input, for hopwire mcp; opened only when called */
     input?: () => NodeJS.ReadableStream
+    /** Shows an exchange of a running tunnel as a row of the terminal; undefined prints the plain line */
+    exchange?: ExchangeSink
 }
 
 /** Whatever a command left running; `close` stops it. */
@@ -457,6 +459,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             relay: values.relay ? await relayAccess('--relay', store) : undefined,
             dataDir,
             print: io.print,
+            exchange: io.exchange,
             bootstrap: parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP),
             agent: values.agent ?? false,
             signal: io.signal,
@@ -479,6 +482,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             configFile: file,
             dataDir,
             print: io.print,
+            exchange: io.exchange,
             // Token and account are only read when a service is public: private mode never looks at them
             ...(config.services.some((service) => service.public)
                 ? update.watch(await publicAccess(shown, config, io.env, store))
@@ -552,6 +556,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         dataDir,
         serviceName: values.name ?? 'default',
         print: io.print,
+        exchange: io.exchange,
         share: values.share ?? false,
         allowAgents: values['allow-agents'] ?? false,
         allow,
@@ -1169,20 +1174,6 @@ function parseBootstrap(value: string | undefined): BootstrapNode[] | undefined 
         }
         return { host: match[1], port }
     })
-}
-
-/** The version of the package this file ships in; package.json lies next to `src` and `dist` alike. */
-function readVersion(): string {
-    const manifest: unknown = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-    if (
-        typeof manifest === 'object' &&
-        manifest !== null &&
-        'version' in manifest &&
-        typeof manifest.version === 'string'
-    ) {
-        return manifest.version
-    }
-    throw new Error('package.json carries no version')
 }
 
 function parsePort(value: string | undefined, label: string, min: number): number {

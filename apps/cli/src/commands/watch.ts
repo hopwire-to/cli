@@ -12,7 +12,8 @@ import {
     MODE_P2P,
     MODE_P2P_RELAYED,
     MODE_P2P_TEAM,
-    formatExchange,
+    exchangeSink,
+    type ExchangeSink,
     formatLogNotice,
     logLines,
     printable,
@@ -48,6 +49,8 @@ export interface WatchCommandOptions {
     relay?: RelayOption
     dataDir: string
     print: (line: string) => void
+    /** Shows an exchange as a row of the terminal; undefined prints the plain line */
+    exchange?: ExchangeSink
     /** Bootstrap nodes of the DHT to join; undefined is the public DHT */
     bootstrap?: BootstrapNode[]
     /** Where the built inspector UI lies; defaults to the copy that ships with the CLI */
@@ -196,7 +199,7 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
                     serviceName,
                     log: own,
                     inFlight,
-                    onExchange: (exchange) => options.print(formatExchange(exchange)),
+                    onExchange: (exchange) => exchangeSink(options.print, options.exchange)(exchange),
                     onLogError: () => options.print('Could not write to the traffic log; the replay was still sent'),
                 })
                 interceptors.set(serviceName, interceptor)
@@ -247,7 +250,9 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
         // Stopped at the last step: nothing is reported as running
         proceed()
 
-        const stopPrinting = remote.subscribe((_index, exchange) => options.print(formatExchange(exchange)))
+        const stopPrinting = remote.subscribe((_index, exchange) =>
+            exchangeSink(options.print, options.exchange)(exchange)
+        )
         supervisor.add('servers', async () => stopPrinting())
         void remote.exhausted.then(() =>
             options.print(

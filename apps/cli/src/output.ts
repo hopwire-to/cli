@@ -169,6 +169,14 @@ export function formatExchange(exchange: CapturedExchange): string {
     return printable(`${request.method.padEnd(7)} ${request.path}  ${response.status}  ${response.durationMs}ms`)
 }
 
+/** Where a command sends each exchange: a terminal's own row when it has one (`io.exchange`), else the plain line. */
+export type ExchangeSink = (exchange: CapturedExchange, label?: string) => void
+
+/** The plain line of an exchange through `print`, or the terminal's row; `label` names the service of `hopwire up`. */
+export function exchangeSink(print: (line: string) => void, exchange?: ExchangeSink): ExchangeSink {
+    return exchange ?? ((captured, label = '') => print(`${label}${formatExchange(captured)}`))
+}
+
 /** Control characters (C0, DEL, C1), invisible format characters and line separators as visible escapes. */
 export function printable(text: string): string {
     return text.replace(

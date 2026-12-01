@@ -11,7 +11,8 @@ import {
     AGENTS_ALLOWED_LINE,
     agentLine,
     agentOffLine,
-    formatExchange,
+    exchangeSink,
+    type ExchangeSink,
     formatLimitReached,
     formatLogNotice,
     logLines,
@@ -44,6 +45,8 @@ export interface HttpCommandOptions {
     dataDir: string
     serviceName: string
     print: (line: string) => void
+    /** Shows an exchange as a row of the terminal; undefined prints the plain line */
+    exchange?: ExchangeSink
     /** --share: announce the traffic log and accept `hopwire connect` from teammates */
     share?: boolean
     /** --allow-agents (needs share): mark every exchange for teammates' coding agents (decision 140) */
@@ -142,7 +145,7 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
         signal: options.signal,
         listenOption: '--listen <port>',
         inspectOption: '--inspect <port> or run with --no-inspect',
-        onExchange: (exchange) => options.print(formatExchange(exchange)),
+        onExchange: (exchange) => exchangeSink(options.print, options.exchange)(exchange),
         onLogError: () => options.print('Could not write to the traffic log; the request was still forwarded'),
         onBridgeEvent: (_service, event) => options.print(formatBridgeEvent(event)),
     })

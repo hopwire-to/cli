@@ -1,0 +1,238 @@
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { CapturedExchange } from '@hopwire/protocol'
+import type { Running } from '../src/cli.js'
+import {
+    copyToClipboard,
+    replayThroughInspector,
+    shortcutTarget,
+    startShortcuts,
+    type KeyInput,
+    type ShortcutActions,
+} from '../src/shortcuts.js'
+
+/** A terminal's input that a test types into. */
+class FakeKeys implements KeyInput {
+    isTTY = true
+    raw: boolean[] = []
+    private listeners: Array<(chunk: string) => void> = []
+    setRawMode(mode: boolean): void {
+        this.raw.push(mode)
+    }
+    setEncoding(): void {}
+    resume(): void {}
+    pause(): void {}
+    on(_event: 'data', listener: (chunk: string) => void): void {
+        this.listeners.push(listener)
+    }
+    off(_event: 'data', listener: (chunk: string) => void): void {
+        this.listeners = this.listeners.filter((entry) => entry !== listener)
+    }
+    type(text: string): void {
+        for (const listener of this.listeners) {
+            listener(text)
+        }
+    }
+    get listening(): number {
+        return this.listeners.length
+    }
+}
+
+const EXCHANGE: CapturedExchange = {
+    id: 'ex/1',
+    timestamp: 1,
+    serviceName: 'default',
+    source: 'local',
+    request: { method: 'POST', path: '/hooks', headers: [], bodyBase64: '', bodyTruncated: false },
+    response: { status: 200, headers: [], bodyBase64: '', bodyTruncated: false, durationMs: 1 },
+}
+
+function setup(overrides: Partial<ShortcutActions> = {}) {
+    const keys = new FakeKeys()
+    const said: Array<[string, boolean]> = []
+    const calls: string[] = []
+    const actions: ShortcutActions = {
+        target: { inspectorUrl: 'http://127.0.0.1:4040/key', publicUrl: 'https://demo.hwr.sh' },
+        lastExchange: () => EXCHANGE,
+        say: (text, problem = false) => said.push([text, problem]),
+        openBrowser: (url) => {
+            calls.push(`open ${url}`)
+            return true
+        },
+        copy: (text) => {
+            calls.push(`copy ${text}`)
+            return Promise.resolve('copied')
+        },
+        replay: (url, exchange) => {
+            calls.push(`replay ${url} ${exchange.id}`)
+            return Promise.resolve(null)
+        },
+        interrupt: () => calls.push('interrupt'),
+        ...overrides,
+    }
+    const stop = startShortcuts(keys, actions)
+    return { keys, said, calls, stop }
+}
+
+const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+describe('the keys of a running tunnel', () => {
+    it('opens the inspector, copies the public URL and replays the last request', async () => {
+        const { keys, said, calls } = setup()
+
+        keys.type('o')
+        keys.type('c')
+        keys.type('r')
+        await settle()
+
+        expect(calls).toEqual([
+            'open http://127.0.0.1:4040/key/',
+            'copy https://demo.hwr.sh',
+            'replay http://127.0.0.1:4040/key ex/1',
+        ])
+        expect(said).toEqual([
+            ['Opened the inspector in your browser.', false],
+            ['Copied https://demo.hwr.sh', false],
+        ])
+    })
+
+    it('stops on q and on Ctrl+C, which raw mode hands over as a key', () => {
+        const { keys, calls } = setup()
+        keys.type('q')
+        keys.type('\u0003')
+        expect(calls).toEqual(['interrupt', 'interrupt'])
+    })
+
+    it('says why a key does nothing', async () => {
+        const { keys, said } = setup({
+            target: { inspectorUrl: null, publicUrl: null },
+            lastExchange: () => null,
+        })
+        keys.type('o')
+        keys.type('c')
+        keys.type('r')
+        await settle()
+
+        expect(said.map(([, problem]) => problem)).toEqual([true, true, true])
+        expect(said[1]?.[0]).toBe('This tunnel has no public URL.')
+    })
+
+    it('reports a replay the inspector refused, and names the address when no browser opens', async () => {
+        const { keys, said } = setup({
+            replay: () => Promise.resolve('There is no replay target for this exchange'),
+            openBrowser: () => false,
+            lastExchange: () => EXCHANGE,
+        })
+        keys.type('r')
+        keys.type('o')
+        await settle()
+
+        expect(said).toContainEqual(['Replay failed: There is no replay target for this exchange', true])
+        expect(said).toContainEqual(['Open http://127.0.0.1:4040/key/ in your browser.', false])
+    })
+
+    it('gives the terminal back', () => {
+        const { keys, stop } = setup()
+        expect(keys.raw).toEqual([true])
+        stop()
+        expect(keys.raw).toEqual([true, false])
+        expect(keys.listening).toBe(0)
+    })
+
+    it('leaves an input alone that is no terminal', () => {
+        const keys = new FakeKeys()
+        keys.isTTY = false
+        // Not one action is reached: nothing is read from such an input
+        startShortcuts(keys, {} as ShortcutActions)
+        expect(keys.raw).toEqual([])
+    })
+})
+
+describe('what the keys act on', () => {
+    it('is the inspector and the public URL of http and up, the inspector of watch, nothing of connect', () => {
+        const close = (): Promise<void> => Promise.resolve()
+        const ended = new Promise<never>(() => {})
+        const httpRun = {
+            kind: 'http',
+            url: '',
+            inspectorUrl: 'http://i',
+            agentSocket: null,
+            logKey: '',
+            peerKey: null,
+            publicUrl: 'https://a.hwr.sh',
+            ended,
+            close,
+        } satisfies Running
+        const upRun = {
+            kind: 'up',
+            services: [
+                { name: 'a', target: '', url: '', subdomain: null, publicUrl: null, customDomains: [], usage: null },
+                {
+                    name: 'b',
+                    target: '',
+                    url: '',
+                    subdomain: 'b',
+                    publicUrl: 'https://b.hwr.sh',
+                    customDomains: ['api.example.com'],
+                    usage: null,
+                },
+            ],
+            inspectorUrl: 'http://i',
+            agentSocket: null,
+            logKey: '',
+            peerKey: null,
+            ended,
+            close,
+        } satisfies Running
+
+        expect(shortcutTarget(httpRun)).toEqual({ inspectorUrl: 'http://i', publicUrl: 'https://a.hwr.sh' })
+        expect(shortcutTarget(upRun)).toEqual({ inspectorUrl: 'http://i', publicUrl: 'https://api.example.com' })
+        expect(shortcutTarget({ kind: 'connect', url: '', peerKey: '', close })).toBeNull()
+    })
+})
+
+describe('replay through the inspector', () => {
+    let server: http.Server | null = null
+
+    afterEach(async () => {
+        await new Promise<void>((resolve) => (server === null ? resolve() : server.close(() => resolve())))
+        server = null
+    })
+
+    async function inspector(status: number, body: unknown): Promise<{ url: string; seen: string[] }> {
+        const seen: string[] = []
+        server = http.createServer((req, res) => {
+            seen.push(`${req.method} ${req.url} ${req.headers.origin ?? 'no origin'}`)
+            res.writeHead(status, { 'content-type': 'application/json' })
+            res.end(JSON.stringify(body))
+        })
+        await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve))
+        const { port } = server.address() as AddressInfo
+        return { url: `http://127.0.0.1:${port}/key`, seen }
+    }
+
+    it('posts to the replay route of the exchange, without an Origin the inspector would refuse', async () => {
+        const { url, seen } = await inspector(200, {})
+        expect(await replayThroughInspector(url, EXCHANGE)).toBeNull()
+        expect(seen).toEqual(['POST /key/api/replay/ex%2F1 no origin'])
+    })
+
+    it("answers with the inspector's sentence when it refuses", async () => {
+        const { url } = await inspector(409, { error: 'no_replay_target', message: 'There is no replay target' })
+        expect(await replayThroughInspector(url, EXCHANGE)).toBe('There is no replay target')
+    })
+
+    it('says so when the inspector is gone', async () => {
+        expect(await replayThroughInspector('http://127.0.0.1:1/key', EXCHANGE)).toBe('the inspector did not answer')
+    })
+})
+
+describe('the clipboard', () => {
+    it('falls back to the terminal (OSC 52) without a clipboard tool', async () => {
+        const written: string[] = []
+        const how = await copyToClipboard('https://demo.hwr.sh', (escape) => written.push(escape), {}, 'linux')
+        expect(how).toBe('terminal')
+        expect(written).toEqual([`\u001b]52;c;${Buffer.from('https://demo.hwr.sh').toString('base64')}\u0007`])
+    })
+})

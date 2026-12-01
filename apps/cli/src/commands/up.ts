@@ -14,7 +14,8 @@ import {
     AGENTS_ALLOWED_LINE,
     agentLine,
     agentOffLine,
-    formatExchange,
+    exchangeSink,
+    type ExchangeSink,
     formatLogNotice,
     logLines,
     formatRelayEvent,
@@ -40,6 +41,8 @@ export interface UpCommandOptions {
     configFile: string
     dataDir: string
     print: (line: string) => void
+    /** Shows an exchange as a row of the terminal; undefined prints the plain line */
+    exchange?: ExchangeSink
     /**
      * The dev token of the edge, sent for every public service; never printed. A public service needs it or
      * `connectTokens`
@@ -145,7 +148,7 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
         signal: options.signal,
         listenOption: 'a free port',
         inspectOption: 'inspector.port in hopwire.yaml',
-        onExchange: (exchange) => options.print(`${label(exchange.serviceName)}${formatExchange(exchange)}`),
+        onExchange: (exchange) => exchangeSink(options.print, options.exchange)(exchange, label(exchange.serviceName)),
         onLogError: (name) =>
             options.print(`${label(name)}Could not write to the traffic log; the request was still forwarded`),
         onBridgeEvent: (name, event) =>

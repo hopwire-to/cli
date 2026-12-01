@@ -1,6 +1,13 @@
 import type { CliIo, Running } from './cli.js'
 import { HopwireError, UsageError, unexpectedFailure } from './errors.js'
+import { DOCS_URL } from './output.js'
 import { superviseProcess, type ShutdownSignal } from './supervisor.js'
+
+/** The line after a wrong command line. */
+const USAGE_HINT = 'Run "hopwire --help" for usage.'
+
+/** The line a terminal shows under a failed start; plain output keeps the one sentence. */
+export const TROUBLESHOOTING_HINT = `Troubleshooting: ${DOCS_URL}/troubleshooting`
 
 /** The part of the Node process the command line uses; a test passes its own. */
 export interface MainProcess {
@@ -21,6 +28,12 @@ export interface MainProcess {
     promptLine?: CliIo['promptLine']
     /** Opens a page in the user's browser (hopwire login); undefined opens nothing */
     openBrowser?: CliIo['openBrowser']
+    /** Shows an exchange of a running tunnel as a row of the terminal; undefined prints the plain line */
+    exchange?: CliIo['exchange']
+    /** Told what the command left running, once it started; the terminal takes its keys from then on */
+    started?: (running: Running) => void
+    /** Reports a start that failed: the sentence and what to do about it; undefined writes both to stderr as lines */
+    failure?: (message: string, hint: string | null) => void
     /** Loads the commands; the real ones by default */
     load?: () => Promise<{ run(argv: string[], io: CliIo): Promise<Running | null> }>
 }
@@ -40,7 +53,7 @@ export async function main(proc: MainProcess): Promise<void> {
                 // the rest
                 const { run } = await (proc.load ?? (() => import('./cli.js')))()
                 signal.throwIfAborted()
-                return run(proc.argv, {
+                const running = await run(proc.argv, {
                     print: proc.print,
                     notice: proc.error,
                     env: proc.env,
@@ -49,18 +62,27 @@ export async function main(proc: MainProcess): Promise<void> {
                     promptLine: proc.promptLine,
                     openBrowser: proc.openBrowser,
                     input: proc.input,
+                    exchange: proc.exchange,
                 })
+                if (running !== null && !signal.aborted) {
+                    proc.started?.(running)
+                }
+                return running
             },
             { on: proc.on, exit: proc.exit, error: proc.error }
         )
     } catch (error) {
         // UsageError is a HopwireError: it is asked for first
+        const fail = proc.failure ?? ((message, hint) => proc.error(hint === null ? message : `${message}\n${hint}`))
         if (error instanceof UsageError) {
-            proc.error(`${error.message}\nRun "hopwire --help" for usage.`)
+            fail(error.message, USAGE_HINT)
             proc.exit(2)
             return
         }
-        proc.error(error instanceof HopwireError ? error.message : unexpectedFailure(error))
+        fail(
+            error instanceof HopwireError ? error.message : unexpectedFailure(error),
+            proc.failure !== undefined && error instanceof HopwireError ? TROUBLESHOOTING_HINT : null
+        )
         proc.exit(1)
     }
 }

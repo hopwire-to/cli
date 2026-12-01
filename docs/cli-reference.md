@@ -184,7 +184,17 @@ Logs         laravel  storage/logs/laravel.log
 Notice       Teammates who watch this log see new entries of laravel.log. Logs often hold secrets and other people's data.
 ```
 
-After the startup lines Hopwire prints a short `Next steps` block: where to send requests, what to send to whom (the public URL, or the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in) and a link to the guide for that mode. `hopwire up`, `hopwire connect`, `hopwire watch` and `hopwire login` end with such a block too. In a terminal the labels and status codes are coloured; set the environment variable `NO_COLOR` to turn that off. Output that is piped or written to a file is always plain text.
+After the startup lines Hopwire prints a short `Next steps` block: where to send requests, what to send to whom (the public URL, or the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in) and a link to the guide for that mode. `hopwire up`, `hopwire connect`, `hopwire watch` and `hopwire login` end with such a block too. In a terminal Hopwire shows a spinner while the tunnel starts, colours labels and status codes, makes URLs clickable where the terminal supports links, and shows each request as a row with time, method, path, status, duration, response size and where it came from (`local`, `p2p`, `public`, `replay`; `ws` for a WebSocket); set the environment variable `NO_COLOR` to turn that off. Output that is piped or written to a file is always plain text.
+
+While `hopwire http`, `hopwire up` or `hopwire watch` runs in a terminal, single keys act on it:
+
+| Key | What it does |
+|-----|--------------|
+| `o` | Opens the inspector in your browser |
+| `c` | Copies the public URL (a tunnel with a public URL only) |
+| `r` | Replays the last request that came in, as the inspector's Replay button does |
+| `q` or Ctrl+C | Stops, as Ctrl+C always does |
+| `?` | Lists the keys |
 
 After startup, one line per exchange: method, path, status, duration.
 
