@@ -25,7 +25,7 @@ With `--log <path>` Hopwire also shows the new entries of the service's own log 
 
 - Defaults used in examples: entry point `http://127.0.0.1:4041`, inspector `http://127.0.0.1:4040`, local service on port 3000. Second instances use `--listen 4051 --inspect 4050`; `hopwire connect` examples use `--port 5000`.
 - `<log-key>` and `<peer-key>` stand for 64 hexadecimal characters. Example keys are the same on every page: peer key `a3f9c2e1...abcd`, log key `5d1f0c7a...9d1f`, the teammate's own key `7c0e5a1d...b3c4`.
-- Domains: `hopwire.to` for the website, these docs and the control plane, all on one host (`https://hopwire.to`, the account pages behind sign-in), and mail; `hwr.sh` for public tunnels (`https://<name>.hwr.sh`) and the edge (`wss://edge.hwr.sh`). The website, these docs and the account pages are live on `hopwire.to`, the edge on `hwr.sh`, and the CLI is on npm as `hopwire` (it will be open source under Apache-2.0).
+- Domains: `hopwire.to` for the website, these docs and the control plane, all on one host (`https://hopwire.to`, the account pages behind sign-in), and mail; `hwr.sh` for public tunnels (`https://<name>.hwr.sh`) and the edge (`wss://edge.hwr.sh`). The website, these docs and the account pages are live on `hopwire.to`, the edge on `hwr.sh`, and the CLI is on npm as `hopwire` (open source under Apache-2.0, together with the inspector and the protocol, at [github.com/hopwire-to/cli](https://github.com/hopwire-to/cli)).
 - Plans, limits, organisations and billing are built and described as they work. Public tunnels of a logged-in CLI run under the plan of their organisation; private mode is never counted and has no limits.
 
 ## Licence
