@@ -246,10 +246,10 @@ Requests that were in flight on the first tunnel get `502`.
 
 ## Custom domains
 
-On Pro (1 domain) and Team (5) you can serve one of your reserved names under a domain of your own, such as `api.example.com`. The CLI does not change: you start the tunnel on the name as before, and the domain answers too.
+On Pro (1 domain) and Team (5) you can serve your fixed URL or one of your reserved names under a domain of your own, such as `api.example.com`. The CLI does not change: you start the tunnel as before, and the domain answers too.
 
-1. Under **Subdomains** in your account, pick the name and add the domain.
-2. At your DNS provider, create a CNAME record from the domain to the name, for example `api.example.com CNAME myapp.hwr.sh`. The page shows the exact record.
+1. Under **Subdomains** in your account, pick what the domain serves (your fixed URL or a reserved name) and add the domain.
+2. At your DNS provider, create a CNAME record from the domain to that address, for example `api.example.com CNAME myapp.hwr.sh`. The page shows the exact record.
 3. We check DNS when you add the domain, then every 10 minutes for 72 hours. Once the CNAME is there, the edge gets a certificate from Let's Encrypt and the domain turns **Active**. Press **Check** to check at once.
 
 ```sh
