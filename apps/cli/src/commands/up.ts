@@ -1,3 +1,4 @@
+import type { WebhookSecret } from '../signature.js'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { LOCAL_ENTRY_DEFAULT_PORT, RANDOM_SUBDOMAIN_BYTES, randomSubdomain } from '@hopwire/protocol'
@@ -87,6 +88,8 @@ export interface RunningUp {
     /** Settles when a public service can no longer be served; never settles without one, and never rejects */
     ended: Promise<HopwireError>
     close(): Promise<void>
+    /** Signing secrets of webhooks by service name, to check the signatures of rows on a terminal; set by the command line */
+    webhookSecrets?: ReadonlyMap<string, readonly WebhookSecret[]>
 }
 
 /**

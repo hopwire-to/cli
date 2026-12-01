@@ -111,12 +111,12 @@ describe('the lines of a start on a terminal', () => {
         const ui = screen()
         ui.render('Inspector    http://127.0.0.1:4040/key')
         expect(visible(ui.render(waiting))).toBe(
-            'Requests appear below as they arrive.\no open the inspector  ·  r replay  ·  ↑↓ pick a request  ·  enter details  ·  ? all keys  ·  q quit'
+            'Requests appear below as they arrive.\no inspector  ·  r replay  ·  ↑↓ pick  ·  enter details  ·  y curl  ·  ? keys  ·  q quit'
         )
 
         const published = screen()
         published.render('Public URL   https://demo.hwr.sh')
-        expect(visible(published.render(waiting))).toContain('c copy the URL')
+        expect(visible(published.render(waiting))).toContain('c copy URL')
 
         expect(visible(screen({ shortcuts: false }).render(waiting))).toBe(
             'Requests appear below as they arrive.\nPress Ctrl+C to stop.'

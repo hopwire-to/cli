@@ -1,6 +1,7 @@
 import type { CapturedExchange } from '@hopwire/protocol'
 import { printable } from './output.js'
 import { decorate } from './style.js'
+import { TOLERANCE_MS, checkSignature, type SignatureCheck, type WebhookSecret } from './signature.js'
 import { recogniseWebhook } from './webhook.js'
 
 /**
@@ -190,9 +191,19 @@ export interface ScreenOptions {
  */
 export class TerminalScreen {
     private headerShown = false
+    /** Checks the signature of a webhook row; set once the tunnel runs and its secrets are known */
+    private verify: (exchange: CapturedExchange) => SignatureCheck | null = () => null
     private readonly seen = new Set<string>()
 
     constructor(private readonly options: ScreenOptions) {}
+
+    /** The secrets of the running tunnel by service: the rows of their webhooks show the signature from now on. */
+    checkSignatures(secrets: ReadonlyMap<string, readonly WebhookSecret[]>): void {
+        this.verify = (exchange) => {
+            const ofService = secrets.get(exchange.serviceName)
+            return ofService === undefined || ofService.length === 0 ? null : checkSignature(exchange, ofService)
+        }
+    }
 
     private get look(): TerminalLook {
         return this.options.look
@@ -315,15 +326,15 @@ export class TerminalScreen {
         }
         const keys: Array<[string, string]> = []
         if (this.seen.has('Inspector')) {
-            keys.push(['o', 'open the inspector'])
+            keys.push(['o', 'inspector'])
         }
         if (this.seen.has('Public URL')) {
-            keys.push(['c', 'copy the URL'])
+            keys.push(['c', 'copy URL'])
         }
         if (this.seen.has('Inspector')) {
             keys.push(['r', 'replay'])
         }
-        keys.push(['\u2191\u2193', 'pick a request'], ['enter', 'details'], ['?', 'all keys'], ['q', 'quit'])
+        keys.push(['\u2191\u2193', 'pick'], ['enter', 'details'], ['y', 'curl'], ['?', 'keys'], ['q', 'quit'])
         return keys
             .map(([key, what]) => `${paint(look, key, null, true)} ${paint(look, what, look.palette.muted)}`)
             .join(paint(look, '  ·  ', look.palette.muted))
@@ -355,11 +366,18 @@ export class TerminalScreen {
         const webhook = recogniseWebhook(exchange)
         const named =
             webhook === null ? '' : printable(`${webhook.provider}${webhook.event === null ? '' : ` ${webhook.event}`}`)
-        const room = named === '' ? pathWidth : Math.max(Math.floor(pathWidth / 3), pathWidth - named.length - 2)
+        // The signature after the name: valid, valid but older than the providers' tolerance, wrong, not checkable
+        const check = webhook === null ? null : this.verify(exchange)
+        const mark = check === null ? null : signatureMark(check, palette)
+        const markWidth = mark === null ? 0 : 2
+        const room =
+            named === '' ? pathWidth : Math.max(Math.floor(pathWidth / 3), pathWidth - named.length - 2 - markWidth)
         const cutPath = truncate(path, room)
-        const cutName = named === '' ? '' : truncate(named, Math.max(pathWidth - cutPath.length - 2, 0))
-        const pad = ' '.repeat(Math.max(pathWidth - cutPath.length - (cutName === '' ? 0 : cutName.length + 2), 0))
-        const shown = `${cutPath}${cutName === '' ? '' : `  ${paint(look, cutName, palette.muted)}`}${pad}`
+        const cutName = named === '' ? '' : truncate(named, Math.max(pathWidth - cutPath.length - 2 - markWidth, 0))
+        const used = cutPath.length + (cutName === '' ? 0 : cutName.length + 2 + markWidth)
+        const pad = ' '.repeat(Math.max(pathWidth - used, 0))
+        const signed = mark === null || cutName === '' ? '' : ` ${paint(look, mark.symbol, mark.tone, true)}`
+        const shown = `${cutPath}${cutName === '' ? '' : `  ${paint(look, cutName, palette.muted)}${signed}`}${pad}`
 
         const slow = response.durationMs >= 1000
         return (
@@ -436,6 +454,13 @@ export class TerminalScreen {
             SOURCE_WORDS[exchange.source] ?? exchange.source,
         ]
         lines.push(`${paint(look, '┌', palette.muted)} ${title.join(paint(look, '  ·  ', palette.muted))}`)
+        const check = webhook === null ? null : this.verify(exchange)
+        if (check !== null) {
+            const mark = signatureMark(check, palette)
+            for (const [index, part] of wrap(signatureSentence(check), this.width - 6).entries()) {
+                lines.push(`${bar} ${index === 0 ? paint(look, mark.symbol, mark.tone, true) : ' '} ${part}`)
+            }
+        }
         lines.push(`${bar} ${paint(look, 'Request', null, true)}`)
         lines.push(
             ...this.part(request.headers, request.bodyBase64, request.bodyTruncated).map((line) => `${bar}   ${line}`)
@@ -638,6 +663,37 @@ export function bodyLines(body: Buffer, truncated: boolean): string[] {
         }
     }
     return text.split(/\r?\n/)
+}
+
+/** The mark of a signature check in a row and in the details. */
+function signatureMark(check: SignatureCheck, palette: Palette): { symbol: string; tone: Tone } {
+    switch (check.result) {
+        case 'valid':
+            return check.ageMs !== null && check.ageMs > TOLERANCE_MS
+                ? { symbol: '\u2713', tone: palette.warn }
+                : { symbol: '\u2713', tone: palette.ok }
+        case 'invalid':
+            return { symbol: '\u2717', tone: palette.err }
+        case 'unchecked':
+            return { symbol: '?', tone: palette.muted }
+    }
+}
+
+/** What a signature check found, in one sentence that names the variable, never the secret. */
+export function signatureSentence(check: SignatureCheck): string {
+    const where = `${check.provider} signature, checked with ${check.variable}`
+    switch (check.result) {
+        case 'valid': {
+            const minutes = check.ageMs === null ? 0 : Math.floor(check.ageMs / 60_000)
+            return check.ageMs !== null && check.ageMs > TOLERANCE_MS
+                ? `Valid ${where}, but signed ${minutes} minutes ago: libraries that allow 5 minutes refuse it, as those of Stripe, Slack and Svix do by default (a replay keeps the original signature)`
+                : `Valid ${where}`
+        }
+        case 'invalid':
+            return `Wrong ${where}: ${check.reason}`
+        case 'unchecked':
+            return `Not checked (${where}): ${check.reason}`
+    }
 }
 
 /** The time of day as HH:MM:SS on this machine's clock. */

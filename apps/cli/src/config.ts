@@ -12,6 +12,7 @@ import {
 import { HopwireError } from './errors.js'
 import { defaultLogName } from './log-follow.js'
 import { printable } from './output.js'
+import { SIGNED_PROVIDERS, isVariableName, type SignedProvider } from './signature.js'
 import { parseControlPlaneUrl, parseEdgeUrl, parseLocalTarget } from './urls.js'
 
 /**
@@ -35,6 +36,11 @@ export interface ServiceConfig {
      * relative to the folder of hopwire.yaml unless absolute; `name` unique within the service
      */
     logs: Array<{ path: string; name: string }>
+    /**
+     * webhooks: the signing secret of a provider, by the name of the environment variable that holds it; the
+     * signatures of its requests are checked and shown next to them. The secret itself is never in the file
+     */
+    webhooks: Array<{ provider: SignedProvider; variable: string }>
 }
 
 export interface HopwireConfig {
@@ -89,7 +95,7 @@ class Problem {
 }
 
 const ROOT_KEYS = ['version', 'inspector', 'agent', 'capture', 'edge', 'controlPlane', 'p2p', 'services'] as const
-const SERVICE_KEYS = ['local', 'public', 'subdomain', 'auth', 'logs'] as const
+const SERVICE_KEYS = ['local', 'public', 'subdomain', 'auth', 'logs', 'webhooks'] as const
 
 const LOCAL_RULE =
     'must be an http URL on this machine without a path, for example http://127.0.0.1:3000; Hopwire only forwards to loopback addresses.'
@@ -467,7 +473,31 @@ function validateService(name: string, value: unknown): ServiceConfig {
         subdomain,
         basicAuth,
         logs: validateLogs(service.logs, [...path, 'logs']),
+        webhooks: validateWebhooks(service.webhooks, [...path, 'webhooks']),
     }
+}
+
+/** services.<name>.webhooks: provider to the name of the environment variable with its signing secret. */
+function validateWebhooks(value: unknown, at: Path): Array<{ provider: SignedProvider; variable: string }> {
+    if (value === undefined) {
+        return []
+    }
+    const webhooks = mapping(value, at, SIGNED_PROVIDERS, 'webhooks')
+    const entries: Array<{ provider: SignedProvider; variable: string }> = []
+    for (const provider of SIGNED_PROVIDERS) {
+        const variable = webhooks[provider]
+        if (variable === undefined) {
+            continue
+        }
+        if (typeof variable !== 'string' || !isVariableName(variable)) {
+            throw new Problem(
+                [...at, provider],
+                'must be the name of an environment variable that holds the signing secret, such as STRIPE_WEBHOOK_SECRET; the secret itself does not belong in this file.'
+            )
+        }
+        entries.push({ provider, variable })
+    }
+    return entries
 }
 
 const LOG_PATH_RULE =

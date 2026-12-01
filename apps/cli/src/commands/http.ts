@@ -1,3 +1,4 @@
+import type { WebhookSecret } from '../signature.js'
 import type { BridgeEvent } from '../edge-bridge.js'
 import type { HopwireError } from '../errors.js'
 import {
@@ -102,6 +103,8 @@ export interface RunningTunnel {
      */
     ended: Promise<HopwireError>
     close(): Promise<void>
+    /** Signing secrets of webhooks by service name, to check the signatures of rows on a terminal; set by the command line */
+    webhookSecrets?: ReadonlyMap<string, readonly WebhookSecret[]>
 }
 
 /**

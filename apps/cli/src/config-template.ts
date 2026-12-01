@@ -152,6 +152,12 @@ export function renderConfig(answers: TemplateAnswers): string {
         } else {
             lines.push(`${INDENT}${INDENT}# logs:`, `${INDENT}${INDENT}#     - storage/logs/laravel.log`)
         }
+        lines.push(
+            `${INDENT}${INDENT}# Signing secrets of its webhooks, by the name of the environment variable that holds each (never the`,
+            `${INDENT}${INDENT}# secret itself): the terminal marks every webhook's signature as valid or wrong.`,
+            `${INDENT}${INDENT}# webhooks:`,
+            `${INDENT}${INDENT}#     stripe: STRIPE_WEBHOOK_SECRET`
+        )
         if (!service.public) {
             return
         }

@@ -109,6 +109,7 @@ describe('hopwire init', () => {
                 subdomain: null,
                 basicAuth: null,
                 logs: [],
+                webhooks: [],
             },
         ])
         expect(config.share).toBe(false)
@@ -136,6 +137,7 @@ describe('hopwire init', () => {
                 subdomain: 'demo-api',
                 basicAuth: null,
                 logs: [],
+                webhooks: [],
             },
         ])
         // The API token never goes into the file

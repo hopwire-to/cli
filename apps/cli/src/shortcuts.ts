@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
 import type { CapturedExchange } from '@hopwire/protocol'
 import type { Running } from './cli.js'
-import { mainPublicUrl } from './output.js'
+import { curlCommand } from './curl.js'
+import { mainPublicUrl, printable } from './output.js'
 
 /** What the keys of a running tunnel act on. */
 export interface ShortcutTarget {
@@ -9,22 +10,25 @@ export interface ShortcutTarget {
     inspectorUrl: string | null
     /** The URL to give out (the first custom host, else the edge's); null when nothing is public */
     publicUrl: string | null
+    /** Where a copied curl command sends a request of a service: its entry point, or the replay target of watch */
+    entry: (serviceName: string) => string | null
 }
 
 /** The keys act on tunnels that show exchanges: http, up and watch. Connect and mcp keep the terminal as it is. */
 export function shortcutTarget(running: Running): ShortcutTarget | null {
     switch (running.kind) {
         case 'http':
-            return { inspectorUrl: running.inspectorUrl, publicUrl: running.publicUrl }
+            return { inspectorUrl: running.inspectorUrl, publicUrl: running.publicUrl, entry: () => running.url }
         case 'up': {
             const published = running.services.find((service) => service.publicUrl !== null)
             return {
                 inspectorUrl: running.inspectorUrl,
                 publicUrl: published === undefined ? null : mainPublicUrl(published.publicUrl, published.customDomains),
+                entry: (name) => running.services.find((service) => service.name === name)?.url ?? null,
             }
         }
         case 'watch':
-            return { inspectorUrl: running.inspectorUrl, publicUrl: null }
+            return { inspectorUrl: running.inspectorUrl, publicUrl: null, entry: () => running.replayTarget }
         default:
             return null
     }
@@ -82,7 +86,7 @@ export function keysOf(chunk: string): string[] {
 
 /** What ? lists. */
 export const KEYS_HELP =
-    '\u2191\u2193 pick a request, enter shows it, i opens it in the inspector, r replays it, o inspector, c copy the public URL, q quit'
+    '\u2191\u2193 pick a request, enter shows it, i opens it in the inspector, r replays it, y copies it as curl, o inspector, c copy the public URL, q quit'
 
 /**
  * Reads single keys while a tunnel runs: o opens the inspector, c copies the public URL, r replays the newest
@@ -114,6 +118,29 @@ export function startShortcuts(input: KeyInput, actions: ShortcutActions): () =>
                         say('No request has come in yet.', true)
                     }
                     break
+                case 'y': {
+                    const picked = actions.lastExchange()
+                    const base = picked === null ? null : target.entry(picked.serviceName)
+                    if (picked === null) {
+                        say('No request has come in yet.', true)
+                    } else if (base === null) {
+                        say('There is nowhere on this machine to send it: start with --replay-target.', true)
+                    } else {
+                        const copy = curlCommand(picked, base)
+                        void actions.copy(copy.command).then((how) => {
+                            const notes = [
+                                ...(copy.credentials.length > 0
+                                    ? [`it carries ${copy.credentials.join(', ')}; mind where you paste it`]
+                                    : []),
+                                ...(copy.bodyLeftOut === null ? [] : [`no body: ${copy.bodyLeftOut}`]),
+                            ]
+                            say(
+                                `${how === 'copied' ? 'Copied' : 'Sent to the clipboard of the terminal:'} curl for ${printable(picked.request.method)} ${printable(picked.request.path)} to ${base}${notes.length > 0 ? ` (${notes.join('; ')})` : ''}`
+                            )
+                        })
+                    }
+                    break
+                }
                 case 'i': {
                     const picked = actions.lastExchange()
                     if (target.inspectorUrl === null) {

@@ -55,7 +55,11 @@ function setup(overrides: Partial<ShortcutActions> = {}) {
     const said: Array<[string, boolean]> = []
     const calls: string[] = []
     const actions: ShortcutActions = {
-        target: { inspectorUrl: 'http://127.0.0.1:4040/key', publicUrl: 'https://demo.hwr.sh' },
+        target: {
+            inspectorUrl: 'http://127.0.0.1:4040/key',
+            publicUrl: 'https://demo.hwr.sh',
+            entry: () => 'http://127.0.0.1:4041',
+        },
         lastExchange: () => EXCHANGE,
         say: (text, problem = false) => said.push([text, problem]),
         openBrowser: (url) => {
@@ -108,7 +112,7 @@ describe('the keys of a running tunnel', () => {
 
     it('says why a key does nothing', async () => {
         const { keys, said } = setup({
-            target: { inspectorUrl: null, publicUrl: null },
+            target: { inspectorUrl: null, publicUrl: null, entry: () => null },
             lastExchange: () => null,
         })
         keys.type('o')
@@ -187,6 +191,40 @@ describe('picking and unfolding a request', () => {
         expect(said).toContainEqual(['No request has come in yet.', true])
     })
 
+    it('copies the picked request as curl to its entry point, and names the credentials in it', async () => {
+        const copied: string[] = []
+        const withToken: CapturedExchange = {
+            ...EXCHANGE,
+            request: { ...EXCHANGE.request, headers: [['Authorization', 'Bearer x']] },
+        }
+        const { keys, said } = setup({
+            lastExchange: () => withToken,
+            copy: (text) => {
+                copied.push(text)
+                return Promise.resolve('copied')
+            },
+        })
+        keys.type('y')
+        await settle()
+
+        expect(copied).toEqual([`curl -X 'POST' 'http://127.0.0.1:4041/hooks' -H 'Authorization: Bearer x'`])
+        expect(said).toEqual([
+            [
+                'Copied curl for POST /hooks to http://127.0.0.1:4041 (it carries Authorization; mind where you paste it)',
+                false,
+            ],
+        ])
+    })
+
+    it('says where a curl command cannot go', async () => {
+        const { keys, said } = setup({
+            target: { inspectorUrl: 'http://i', publicUrl: null, entry: () => null },
+        })
+        keys.type('y')
+        await settle()
+        expect(said).toEqual([['There is nowhere on this machine to send it: start with --replay-target.', true]])
+    })
+
     it('lists every key on ?', () => {
         const { keys, said } = setup()
         keys.type('?')
@@ -200,7 +238,7 @@ describe('what the keys act on', () => {
         const ended = new Promise<never>(() => {})
         const httpRun = {
             kind: 'http',
-            url: '',
+            url: 'http://127.0.0.1:4041',
             inspectorUrl: 'http://i',
             agentSocket: null,
             logKey: '',
@@ -216,7 +254,7 @@ describe('what the keys act on', () => {
                 {
                     name: 'b',
                     target: '',
-                    url: '',
+                    url: 'http://b',
                     subdomain: 'b',
                     publicUrl: 'https://b.hwr.sh',
                     customDomains: ['api.example.com'],
@@ -231,8 +269,11 @@ describe('what the keys act on', () => {
             close,
         } satisfies Running
 
-        expect(shortcutTarget(httpRun)).toEqual({ inspectorUrl: 'http://i', publicUrl: 'https://a.hwr.sh' })
-        expect(shortcutTarget(upRun)).toEqual({ inspectorUrl: 'http://i', publicUrl: 'https://api.example.com' })
+        expect(shortcutTarget(httpRun)).toMatchObject({ inspectorUrl: 'http://i', publicUrl: 'https://a.hwr.sh' })
+        expect(shortcutTarget(httpRun)?.entry('default')).toBe(httpRun.url)
+        expect(shortcutTarget(upRun)).toMatchObject({ inspectorUrl: 'http://i', publicUrl: 'https://api.example.com' })
+        expect(shortcutTarget(upRun)?.entry('b')).toBe('http://b')
+        expect(shortcutTarget(upRun)?.entry('missing')).toBeNull()
         expect(shortcutTarget({ kind: 'connect', url: '', peerKey: '', close })).toBeNull()
     })
 })

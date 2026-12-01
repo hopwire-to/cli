@@ -80,6 +80,8 @@ export interface RunningWatch {
     logKey: string
     /** Public key of this machine */
     peerKey: string
+    /** Origin replays go to on this machine (--replay-target); null without one */
+    replayTarget: string | null
     close(): Promise<void>
 }
 
@@ -288,7 +290,15 @@ export async function startWatch(options: WatchCommandOptions): Promise<RunningW
             options.print(line)
         }
 
-        return { kind: 'watch', inspectorUrl: inspector.url, agentSocket, logKey, peerKey, close }
+        return {
+            kind: 'watch',
+            inspectorUrl: inspector.url,
+            agentSocket,
+            logKey,
+            peerKey,
+            replayTarget: options.replayTarget?.origin ?? null,
+            close,
+        }
     } catch (error) {
         await close().catch(() => {})
         throw error

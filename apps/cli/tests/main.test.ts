@@ -67,6 +67,22 @@ describe('the process entry point', { timeout: 30_000 }, () => {
         expect(err[0]).not.toContain('--help')
     })
 
+    it('refuses --webhook-secret with a secret instead of a variable, or a variable that is not set', async () => {
+        await main(proc(['http', '3000', '--webhook-secret', 'stripe=whsec_abc/+=']))
+        expect(exits).toEqual([2])
+        expect(err[0]).toContain('--webhook-secret must be <provider>=<VARIABLE>')
+        expect(err[0]).not.toContain('whsec_abc')
+
+        await main(proc(['http', '3000', '--webhook-secret', 'stripe=HOPWIRE_TEST_UNSET_SECRET']))
+        expect(exits).toEqual([2, 1])
+        expect(err[1]).toBe(
+            '--webhook-secret names the environment variable HOPWIRE_TEST_UNSET_SECRET, which is not set or empty; set it to the signing secret of your stripe webhook endpoint.'
+        )
+
+        await main(proc(['http', '3000', '--webhook-secret', 'stripe=A', '--webhook-secret', 'stripe=B']))
+        expect(err[2]).toContain('--webhook-secret names stripe twice')
+    })
+
     it('exits with 1 for a public tunnel without an account or the URL of an edge', async () => {
         await main(proc(['http', '3000', '--public']))
 

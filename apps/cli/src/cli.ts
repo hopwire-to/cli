@@ -26,6 +26,13 @@ import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js
 import { loadOrCreateIdentity } from './identity.js'
 import { defaultLogName, isFollowablePath, type LogFileSpec } from './log-follow.js'
 import { DOCS_URL, printable, type ExchangeSink } from './output.js'
+import {
+    SIGNED_PROVIDERS,
+    isSignedProvider,
+    isVariableName,
+    type SignedProvider,
+    type WebhookSecret,
+} from './signature.js'
 import { readVersion } from './version.js'
 import type { ControlPlaneClient } from './control-plane-client.js'
 import type { BootstrapNode } from './p2p.js'
@@ -122,6 +129,10 @@ Options for http:
                          other people's data. Neither the edge nor the control plane ever sees them
   --log-request-id       With --log: every request forwarded to the service carries X-Hopwire-Exchange-Id; a
                          service that writes it into its log gets exact links when requests overlap
+  --webhook-secret <provider>=<VARIABLE>
+                         Checks the signatures of a provider's webhooks with the signing secret in that
+                         environment variable and shows the result next to each request; repeatable. Providers:
+                         ${SIGNED_PROVIDERS.join(', ')}
 
 Options for init:
   --config <path>        The file to write (default ${HOPWIRE_YAML_FILE} in the working directory). An existing file
@@ -260,6 +271,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
         'log',
         'share-logs',
         'log-request-id',
+        'webhook-secret',
         'public',
         'subdomain',
         'agent',
@@ -475,6 +487,15 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         const cwd = io.cwd ?? process.cwd()
         const { file, shown } = configFile(cwd, values.config)
         const config = await loadConfig(file, values.config !== undefined, shown)
+        // Read before anything starts: a variable that is not set stops the start, like any other mistake in the file
+        const webhookSecrets = new Map(
+            config.services.map((service) => [
+                service.name,
+                service.webhooks.map(({ provider, variable }) =>
+                    webhookSecret(provider, variable, io.env, `services.${service.name}.webhooks.${provider}`)
+                ),
+            ])
+        )
         const update = createUpdateNotice(readVersion())
         const running = await startUp({
             force: values.force ?? false,
@@ -497,7 +518,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         })
         // After the lines of the start, so the mode stays the first line of every tunnel
         update.print(io.print)
-        return running
+        return Object.assign(running, { webhookSecrets })
     }
 
     noMoreArguments(rest, 1, 'hopwire http <port>')
@@ -545,6 +566,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         throw new UsageError('--name must be a service name of 1 to 255 bytes without control characters')
     }
 
+    const webhookSecrets = new Map([[values.name ?? 'default', parseWebhookSecrets(values['webhook-secret'], io.env)]])
     const update = createUpdateNotice(readVersion())
     const running = await startHttpTunnel({
         force: values.force ?? false,
@@ -576,7 +598,42 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     })
     // After the lines of the start, so the mode stays the first line of every tunnel
     update.print(io.print)
-    return running
+    return Object.assign(running, { webhookSecrets })
+}
+
+/** --webhook-secret <provider>=<VARIABLE>, repeatable: each provider once. */
+function parseWebhookSecrets(values: string[] | undefined, env: NodeJS.ProcessEnv): WebhookSecret[] {
+    const named: Array<{ provider: SignedProvider; variable: string }> = []
+    for (const value of values ?? []) {
+        const [provider = '', variable = ''] = value.split('=', 2)
+        if (!isSignedProvider(provider) || !isVariableName(variable) || !value.includes('=')) {
+            throw new UsageError(
+                `--webhook-secret must be <provider>=<VARIABLE>, the name of an environment variable that holds the signing secret (never the secret itself); providers: ${SIGNED_PROVIDERS.join(', ')}`
+            )
+        }
+        if (named.some((entry) => entry.provider === provider)) {
+            throw new UsageError(`--webhook-secret names ${provider} twice`)
+        }
+        named.push({ provider, variable })
+    }
+    // Read once the command line is known to be right
+    return named.map(({ provider, variable }) => webhookSecret(provider, variable, env, '--webhook-secret'))
+}
+
+/** The secret in an environment variable; one that is not set stops the start. The secret is never in the sentence. */
+function webhookSecret(
+    provider: SignedProvider,
+    variable: string,
+    env: NodeJS.ProcessEnv,
+    named: string
+): WebhookSecret {
+    const secret = env[variable] ?? ''
+    if (secret === '') {
+        throw new HopwireError(
+            `${named} names the environment variable ${variable}, which is not set or empty; set it to the signing secret of your ${provider} webhook endpoint.`
+        )
+    }
+    return { provider, secret, variable }
 }
 
 /**
@@ -781,6 +838,7 @@ function parse(argv: string[]) {
                 log: { type: 'string', multiple: true },
                 'share-logs': { type: 'boolean' },
                 'log-request-id': { type: 'boolean' },
+                'webhook-secret': { type: 'string', multiple: true },
                 'read-only': { type: 'boolean' },
                 api: { type: 'string' },
                 token: { type: 'boolean' },

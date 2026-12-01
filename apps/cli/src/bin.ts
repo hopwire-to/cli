@@ -139,6 +139,14 @@ await main({
     started: (running) => {
         quiet()
         const target = shortcutTarget(running)
+        // The signing secrets named on the command line or in hopwire.yaml: webhook rows show their signature
+        if (
+            screen !== null &&
+            (running.kind === 'http' || running.kind === 'up') &&
+            running.webhookSecrets !== undefined
+        ) {
+            screen.checkSignatures(running.webhookSecrets)
+        }
         if (target !== null) {
             live?.start()
         }

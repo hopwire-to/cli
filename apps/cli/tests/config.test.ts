@@ -64,7 +64,15 @@ services:
         // Keys are compared in lower case
         expect(config.allow).toEqual([KEY_A, KEY_B.toLowerCase()])
         expect(config.services.map((service) => ({ ...service, local: service.local.origin }))).toEqual([
-            { name: 'web', local: 'http://127.0.0.1:3000', public: false, subdomain: null, basicAuth: null, logs: [] },
+            {
+                name: 'web',
+                local: 'http://127.0.0.1:3000',
+                public: false,
+                subdomain: null,
+                basicAuth: null,
+                logs: [],
+                webhooks: [],
+            },
             {
                 name: 'api',
                 local: 'http://localhost:8080',
@@ -72,9 +80,45 @@ services:
                 subdomain: 'my-api',
                 basicAuth: 'demo:se:cret',
                 logs: [],
+                webhooks: [],
             },
-            { name: 'hooks', local: 'http://[::1]:9000', public: true, subdomain: null, basicAuth: null, logs: [] },
+            {
+                name: 'hooks',
+                local: 'http://[::1]:9000',
+                public: true,
+                subdomain: null,
+                basicAuth: null,
+                logs: [],
+                webhooks: [],
+            },
         ])
+    })
+
+    it('reads the signing secrets of webhooks as names of environment variables, never as secrets', () => {
+        const config = parseConfig(`
+version: 1
+services:
+    api:
+        local: http://127.0.0.1:3000
+        webhooks:
+            stripe: STRIPE_WEBHOOK_SECRET
+            github: GITHUB_WEBHOOK_SECRET
+`)
+        expect(config.services[0]?.webhooks).toEqual([
+            { provider: 'stripe', variable: 'STRIPE_WEBHOOK_SECRET' },
+            { provider: 'github', variable: 'GITHUB_WEBHOOK_SECRET' },
+        ])
+        expect(parseConfig(MINIMAL).services[0]?.webhooks).toEqual([])
+
+        const service = 'version: 1\nservices:\n    api:\n        local: http://127.0.0.1:3000\n'
+        const secret = refusal(`${service}        webhooks: { stripe: whsec_abc+/= }\n`)
+        expect(secret.message).toContain('services.api.webhooks.stripe')
+        expect(secret.message).toContain('the secret itself does not belong in this file')
+        expect(secret.message).not.toContain('whsec_abc')
+        expect(refusal(`${service}        webhooks: { mailchimp: X }\n`).message).toContain(
+            'services.api.webhooks.mailchimp'
+        )
+        expect(refusal(`${service}        webhooks: [stripe]\n`).message).toContain('services.api.webhooks')
     })
 
     it('fills in the defaults: inspector on 4040, nothing shared, nothing public', () => {
@@ -367,7 +411,7 @@ services:
             'hopwire.yaml: version must be 1, the only version of the format this tunnel reads.'
         )
         expect(refusal(`${MINIMAL}        ports: [1]\n`).message).toBe(
-            'hopwire.yaml: services.web.ports is not a key Hopwire knows; a service takes local, public, subdomain, auth and logs.'
+            'hopwire.yaml: services.web.ports is not a key Hopwire knows; a service takes local, public, subdomain, auth, logs and webhooks.'
         )
         expect(refusal(`${MINIMAL}        subdomain: My_App\n`).message).toContain(
             'services.web.subdomain must be 3 to 63 lowercase letters, digits or hyphens'

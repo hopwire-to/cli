@@ -1,0 +1,194 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import type { CapturedExchange } from '@hopwire/protocol'
+
+/**
+ * Checks the signature a webhook provider put on a request, with the signing secret the user named in an environment
+ * variable. It runs on this machine over what was captured; the secret never leaves the process, is never printed and
+ * never written to the traffic log. The result is shown next to the request; nothing is refused because of it.
+ */
+
+/** The providers whose signatures can be checked from the request alone. */
+export const SIGNED_PROVIDERS = ['stripe', 'github', 'gitlab', 'shopify', 'slack', 'svix', 'paddle', 'linear'] as const
+export type SignedProvider = (typeof SIGNED_PROVIDERS)[number]
+
+export function isSignedProvider(name: string): name is SignedProvider {
+    return (SIGNED_PROVIDERS as readonly string[]).includes(name)
+}
+
+/** A secret and where it came from: the name of the environment variable, which is what may be shown. */
+export interface WebhookSecret {
+    provider: SignedProvider
+    secret: string
+    variable: string
+}
+
+export type SignatureCheck =
+    | { result: 'valid'; provider: SignedProvider; variable: string; ageMs: number | null }
+    | { result: 'invalid'; provider: SignedProvider; variable: string; reason: string }
+    | { result: 'unchecked'; provider: SignedProvider; variable: string; reason: string }
+
+/**
+ * Stripe, Slack and Svix refuse a signature whose timestamp is older than five minutes by default; a replay keeps the
+ * original timestamp, so its signature is valid and still refused by those libraries. Said next to the result.
+ */
+export const TOLERANCE_MS = 5 * 60_000
+
+/** The check of one request against the secrets of its service; null when none of them is for this request. */
+export function checkSignature(
+    exchange: CapturedExchange,
+    secrets: readonly WebhookSecret[],
+    now: number = Date.now()
+): SignatureCheck | null {
+    const headers = new Map(exchange.request.headers.map(([name, value]) => [name.toLowerCase(), value]))
+    for (const entry of secrets) {
+        const verify = VERIFIERS[entry.provider]
+        const signed = verify.signs(headers)
+        if (!signed) {
+            continue
+        }
+        const { provider, variable } = entry
+        if (exchange.request.bodyTruncated) {
+            return {
+                result: 'unchecked',
+                provider,
+                variable,
+                reason: 'the body was longer than the capture limit, so the signature cannot be checked',
+            }
+        }
+        const body = Buffer.from(exchange.request.bodyBase64, 'base64')
+        const outcome = verify.check(headers, body, entry.secret)
+        if (typeof outcome === 'string') {
+            return { result: 'invalid', provider, variable, reason: outcome }
+        }
+        return {
+            result: 'valid',
+            provider,
+            variable,
+            ageMs: outcome.timestamp === null ? null : now - outcome.timestamp,
+        }
+    }
+    return null
+}
+
+type Headers = ReadonlyMap<string, string>
+/** The time the provider signed at (ms) when the signature carries one; a string is why it does not match */
+type Outcome = { timestamp: number | null } | string
+
+const MISMATCH =
+    'does not match the secret; check that it is the signing secret of this endpoint and that the body reaches the handler unchanged'
+
+const VERIFIERS: Record<
+    SignedProvider,
+    { signs: (headers: Headers) => boolean; check: (headers: Headers, body: Buffer, secret: string) => Outcome }
+> = {
+    // Stripe-Signature: t=<seconds>,v1=<hex>[,v1=...]; HMAC-SHA256 over "<t>.<body>"
+    stripe: {
+        signs: (h) => h.has('stripe-signature'),
+        check: (h, body, secret) => {
+            const parts = (h.get('stripe-signature') ?? '').split(',').map((part) => part.split('=', 2))
+            const t = parts.find(([key]) => key === 't')?.[1]
+            const signatures = parts.filter(([key]) => key === 'v1').map(([, value]) => value ?? '')
+            if (t === undefined || !/^\d+$/.test(t) || signatures.length === 0) {
+                return 'the Stripe-Signature header has no t= and v1= parts'
+            }
+            const expected = hmac(secret, Buffer.concat([Buffer.from(`${t}.`), body]), 'hex')
+            return signatures.some((value) => same(value, expected)) ? { timestamp: Number(t) * 1000 } : MISMATCH
+        },
+    },
+    // X-Hub-Signature-256: sha256=<hex>; HMAC-SHA256 over the body
+    github: {
+        signs: (h) => h.has('x-hub-signature-256'),
+        check: (h, body, secret) => {
+            const value = h.get('x-hub-signature-256') ?? ''
+            if (!value.startsWith('sha256=')) {
+                return 'the X-Hub-Signature-256 header does not start with sha256='
+            }
+            return same(value.slice(7), hmac(secret, body, 'hex')) ? { timestamp: null } : MISMATCH
+        },
+    },
+    // X-Gitlab-Token: the secret token itself
+    gitlab: {
+        signs: (h) => h.has('x-gitlab-token'),
+        check: (h, _body, secret) =>
+            same(h.get('x-gitlab-token') ?? '', secret)
+                ? { timestamp: null }
+                : 'the X-Gitlab-Token header is not the secret token of this webhook',
+    },
+    // X-Shopify-Hmac-Sha256: base64 HMAC-SHA256 over the body
+    shopify: {
+        signs: (h) => h.has('x-shopify-hmac-sha256'),
+        check: (h, body, secret) =>
+            same(h.get('x-shopify-hmac-sha256') ?? '', hmac(secret, body, 'base64')) ? { timestamp: null } : MISMATCH,
+    },
+    // X-Slack-Signature: v0=<hex>; HMAC-SHA256 over "v0:<X-Slack-Request-Timestamp>:<body>"
+    slack: {
+        signs: (h) => h.has('x-slack-signature'),
+        check: (h, body, secret) => {
+            const ts = h.get('x-slack-request-timestamp') ?? ''
+            const value = h.get('x-slack-signature') ?? ''
+            if (!/^\d+$/.test(ts) || !value.startsWith('v0=')) {
+                return 'X-Slack-Request-Timestamp or the v0= of X-Slack-Signature is missing'
+            }
+            const expected = hmac(secret, Buffer.concat([Buffer.from(`v0:${ts}:`), body]), 'hex')
+            return same(value.slice(3), expected) ? { timestamp: Number(ts) * 1000 } : MISMATCH
+        },
+    },
+    // svix-id, svix-timestamp, svix-signature: "v1,<base64> ..."; the secret is whsec_<base64 key>
+    svix: {
+        signs: (h) => h.has('svix-signature') || h.has('webhook-signature'),
+        check: (h, body, secret) => {
+            const id = h.get('svix-id') ?? h.get('webhook-id') ?? ''
+            const ts = h.get('svix-timestamp') ?? h.get('webhook-timestamp') ?? ''
+            const value = h.get('svix-signature') ?? h.get('webhook-signature') ?? ''
+            if (id === '' || !/^\d+$/.test(ts)) {
+                return 'the id or timestamp header of the signature is missing'
+            }
+            const key = Buffer.from(secret.startsWith('whsec_') ? secret.slice(6) : secret, 'base64')
+            const expected = createHmac('sha256', key)
+                .update(Buffer.concat([Buffer.from(`${id}.${ts}.`), body]))
+                .digest('base64')
+            const signatures = value.split(' ').map((entry) => entry.split(',', 2))
+            return signatures.some(([version, signature]) => version === 'v1' && same(signature ?? '', expected))
+                ? { timestamp: Number(ts) * 1000 }
+                : MISMATCH
+        },
+    },
+    // Paddle-Signature: ts=<seconds>;h1=<hex>; HMAC-SHA256 over "<ts>:<body>"
+    paddle: {
+        signs: (h) => h.has('paddle-signature'),
+        check: (h, body, secret) => {
+            const parts = new Map(
+                (h.get('paddle-signature') ?? '').split(';').map((part) => part.split('=', 2) as [string, string])
+            )
+            const ts = parts.get('ts') ?? ''
+            const h1 = parts.get('h1') ?? ''
+            if (!/^\d+$/.test(ts) || h1 === '') {
+                return 'the Paddle-Signature header has no ts= and h1= parts'
+            }
+            const expected = hmac(secret, Buffer.concat([Buffer.from(`${ts}:`), body]), 'hex')
+            return same(h1, expected) ? { timestamp: Number(ts) * 1000 } : MISMATCH
+        },
+    },
+    // Linear-Signature: hex HMAC-SHA256 over the body
+    linear: {
+        signs: (h) => h.has('linear-signature'),
+        check: (h, body, secret) =>
+            same(h.get('linear-signature') ?? '', hmac(secret, body, 'hex')) ? { timestamp: null } : MISMATCH,
+    },
+}
+
+function hmac(secret: string, data: Buffer, encoding: 'hex' | 'base64'): string {
+    return createHmac('sha256', secret).update(data).digest(encoding)
+}
+
+/** Compares in constant time; texts of different length are different. */
+function same(a: string, b: string): boolean {
+    const left = Buffer.from(a)
+    const right = Buffer.from(b)
+    return left.byteLength === right.byteLength && timingSafeEqual(left, right)
+}
+
+/** An environment variable name as hopwire.yaml and --webhook-secret take it. */
+export function isVariableName(name: string): boolean {
+    return /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)
+}

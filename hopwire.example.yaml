@@ -73,6 +73,11 @@ services:
         #     - storage/logs/laravel.log
         #     - path: storage/logs/worker-*.log
         #       name: worker
+        # Signing secrets of the webhooks it receives, each by the name of the environment variable that holds it
+        # (never the secret itself). The terminal then marks each webhook's signature as valid or wrong. Providers:
+        # stripe, github, gitlab, shopify, slack, svix, paddle, linear.
+        # webhooks:
+        #     stripe: STRIPE_WEBHOOK_SECRET
 
     # Public under a subdomain of its own, and only for those who know user and password.
     api:

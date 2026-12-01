@@ -90,6 +90,8 @@ services:             # required, at least one
             - <path>
             - path: <path>
               name: <name>
+        webhooks:                      # optional
+            <provider>: <VARIABLE>
 ```
 
 Top-level keys: `version`, `inspector`, `agent`, `capture`, `edge`, `controlPlane`, `p2p` and `services`. Nothing else is accepted, at any level.
@@ -367,7 +369,7 @@ One entry per local service. The name shows in the inspector and in the output o
 | Two keys that are one name | `hopwire.yaml: services.1 is given twice; a number and the same number in quotes are one service name, so give each service its own.` |
 | The same key twice | `hopwire.yaml is not valid YAML: Map keys must be unique at line 6, column 5; correct the file and start again.` |
 | Empty name, control characters or more than 255 bytes | `hopwire.yaml: services[""] is not a usable service name; use 1 to 255 bytes without control characters.` |
-| A service without settings (`web:` and nothing below) | `hopwire.yaml: services.web must be a mapping with the keys local, public, subdomain, auth and logs.` |
+| A service without settings (`web:` and nothing below) | `hopwire.yaml: services.web must be a mapping with the keys local, public, subdomain, auth, logs and webhooks.` |
 
 ### `services.<name>.local`
 
@@ -491,6 +493,37 @@ p2p:
 | An empty path, or a `*` in a directory | `hopwire.yaml: services.api.logs[0] must be the path of a log file, relative to the folder of this file or absolute, with a * at most in the file name.` |
 | An empty `name`, or one with control characters or more than 255 characters | `hopwire.yaml: services.api.logs[1].name must be a name of 1 to 255 characters without control characters.` |
 | Two files with the same name | `hopwire.yaml: services.api.logs[1] is named laravel like another log file of this service; give it a name of its own with name:.` |
+
+### `services.<name>.webhooks`
+
+| | |
+|---|---|
+| Type | mapping of a provider to the name of an environment variable |
+| Required | no |
+| Default | none: no signature is checked |
+
+The signing secrets of the webhooks this service receives, each by the name of the environment variable that holds it. While `hopwire up` runs in a terminal, every request of that provider shows whether its signature is valid (✓), wrong (✗) or could not be checked (?), and Enter on the request says why. It is `--webhook-secret <provider>=<VARIABLE>` of `hopwire http`.
+
+```yaml
+services:
+    api:
+        local: http://localhost:8000
+        webhooks:
+            stripe: STRIPE_WEBHOOK_SECRET
+            github: GITHUB_WEBHOOK_SECRET
+```
+
+- Providers: `stripe`, `github`, `gitlab`, `shopify`, `slack`, `svix` (Clerk, Resend and others send through Svix), `paddle`, `linear`.
+- The file names the variable, never the secret, so it can stay in Git. A variable that is not set, or is empty, stops the start.
+- The check runs on your machine over what was captured. The secret is not printed, not written to the traffic log and not sent anywhere. Nothing is refused because of the result: the request reaches your service either way.
+- A valid signature older than five minutes is marked in amber: the libraries of Stripe, Slack and Svix refuse those by default. A replay keeps the original signature, so this is what a replayed webhook shows.
+- A body longer than the capture limit (2 MB) cannot be checked.
+
+| Problem | Message |
+|---|---|
+| A secret instead of a variable name | `hopwire.yaml: services.api.webhooks.stripe must be the name of an environment variable that holds the signing secret, such as STRIPE_WEBHOOK_SECRET; the secret itself does not belong in this file.` |
+| A provider that is not in the list | `hopwire.yaml: services.api.webhooks.mailchimp is not a key Hopwire knows; webhooks takes stripe, github, gitlab, shopify, slack, svix, paddle and linear.` |
+| The variable is not set | `services.api.webhooks.stripe names the environment variable STRIPE_WEBHOOK_SECRET, which is not set or empty; set it to the signing secret of your stripe webhook endpoint.` |
 
 ## Messages for the file as a whole
 
