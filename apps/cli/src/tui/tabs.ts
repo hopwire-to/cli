@@ -210,6 +210,21 @@ export function statusContent(state: State, ui: Ui, width: number): string[] {
             lines.push(` ${label} ${part}`)
         })
     }
+    // Who is in right now; the list of what happened below only has the comings and goings
+    if (state.info.kind !== 'watch' && state.info.peerKey !== null) {
+        const here = state.facts.teammatesNow
+        lines.push('', ` ${bold(look, 'Connected now')}`)
+        if (here.length === 0) {
+            lines.push(` ${muted(look, 'No teammate is watching or connected.')}`)
+        }
+        for (const teammate of here) {
+            const what = [
+                ...(teammate.watching ? ['watching the log'] : []),
+                ...(teammate.connected ? ['connected to the service'] : []),
+            ].join(', ')
+            lines.push(` ${paint(look, '●', palette.cyan)} ${fit(teammate.key, 15)}${what}`)
+        }
+    }
     lines.push('', ` ${bold(look, 'Since the start')}`)
     if (state.facts.happenings.length === 0) {
         lines.push(` ${muted(look, 'Nothing but requests.')}`)

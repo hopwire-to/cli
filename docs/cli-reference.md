@@ -197,7 +197,7 @@ The first line says what runs: the entry point and where it leads, the public UR
 | Requests | `1` | The requests as they arrive, the newest at the bottom: time, method, path, status, duration, response size and where each came from (`local`, `p2p`, `public`, `replay`; `ws` for a WebSocket). `hopwire up` puts the service in front |
 | Share | `2` | What to send to whom: the public URL, and the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in. Enter copies the picked one |
 | Tools | `3` | `hopwire fix`, `snapshot`, `verify` and `chaos` and the setup command for a coding agent, each with a line about what it does. Enter copies the command, filled in for this tunnel, to run in a second terminal |
-| Status | `4` | The facts of the start (mode, forwarding, keys, agent socket, log files, notices) and what happened since: the edge connection lost and back, teammates coming and going, limits. A dot marks the tab while a problem has not been looked at |
+| Status | `4` | The facts of the start (mode, forwarding, keys, agent socket, log files, notices) for a shared tunnel who is connected right now (the start and end of each teammate's key, and whether they watch the log, are connected to the service, or both), and what happened since: the edge connection lost and back, teammates coming and going, limits. A dot marks the tab while a problem has not been looked at |
 | Help | `?` | The keys |
 
 The last two lines show what came in and what just happened, and the keys of the view that is open.

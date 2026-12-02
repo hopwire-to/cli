@@ -113,7 +113,8 @@ export class Facts {
     /** Whether the connection to the edge stands; null for a tunnel without a public URL */
     edge: boolean | null = null
     private started = false
-    private readonly teammates = new Map<string, number>()
+    /** Per teammate (the short form of their key): replications of the log and streams of hopwire connect */
+    private readonly teammates = new Map<string, { watching: number; connected: number }>()
     /** Problems since the Status tab was last looked at */
     unseenProblems = 0
 
@@ -162,11 +163,14 @@ export class Facts {
 
     /** Teammates who watch or are connected now. */
     get teammateCount(): number {
-        let count = 0
-        for (const connections of this.teammates.values()) {
-            count += connections > 0 ? 1 : 0
-        }
-        return count
+        return this.teammatesNow.length
+    }
+
+    /** Who is here now, by the start and end of their machine's key, and what they do. */
+    get teammatesNow(): Array<{ key: string; watching: boolean; connected: boolean }> {
+        return [...this.teammates]
+            .filter(([, here]) => here.watching > 0 || here.connected > 0)
+            .map(([key, here]) => ({ key, watching: here.watching > 0, connected: here.connected > 0 }))
     }
 
     /** The value of the first fact with this label. */
@@ -196,9 +200,11 @@ export class Facts {
         } else if (line.startsWith(PEER_LABEL)) {
             const match = /^\S+ +(\S+) (is watching|stopped watching|connected|disconnected)/.exec(line)
             if (match !== null) {
-                const key = match[1] ?? ''
-                const here = match[2] === 'is watching' || match[2] === 'connected'
-                this.teammates.set(key, Math.max((this.teammates.get(key) ?? 0) + (here ? 1 : -1), 0))
+                const here = this.teammates.get(match[1] ?? '') ?? { watching: 0, connected: 0 }
+                const kind = match[2] === 'is watching' || match[2] === 'stopped watching' ? 'watching' : 'connected'
+                const step = match[2] === 'is watching' || match[2] === 'connected' ? 1 : -1
+                here[kind] = Math.max(here[kind] + step, 0)
+                this.teammates.set(match[1] ?? '', here)
             }
         }
     }

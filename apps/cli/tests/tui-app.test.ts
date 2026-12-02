@@ -475,9 +475,23 @@ describe('the full-screen view', () => {
         expect(status).toContain('Since the start')
         expect(status).toContain('Edge: connection lost, reconnecting')
 
+        expect(status).toContain('No teammate is watching or connected.')
+
         view.app.line('Edge         connected again')
         view.app.line(`Peer         ${'c'.repeat(8)} is watching the log`)
-        expect(view.text()[0]).toContain('● public  ● 1 teammate  ● agent')
+        view.app.line(`Peer         ${'c'.repeat(8)} connected (hopwire connect)`)
+        view.app.line('Peer         dddddddd connected (hopwire connect)')
+        expect(view.text()[0]).toContain('● public  ● 2 teammates  ● agent')
+        const now = view.text().join('\n')
+        expect(now).toContain('Connected now')
+        expect(now).toContain('● cccccccc       watching the log, connected to the service')
+        expect(now).toContain('● dddddddd       connected to the service')
+
+        view.app.line(`Peer         ${'c'.repeat(8)} stopped watching`)
+        view.app.line('Peer         dddddddd disconnected')
+        expect(view.text().join('\n')).toContain('● cccccccc       connected to the service')
+        expect(view.text().join('\n')).not.toContain('● dddddddd')
+        expect(view.text()[0]).toContain('● 1 teammate ')
     })
 
     it('stops on q and Ctrl+C, also while the filter is typed, and sums up the run afterwards', () => {
