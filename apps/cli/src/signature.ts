@@ -192,3 +192,65 @@ function same(a: string, b: string): boolean {
 export function isVariableName(name: string): boolean {
     return /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)
 }
+
+/**
+ * The headers of a request signed again for `provider` at `timestampSeconds` (hopwire verify and chaos): the recorded
+ * signature headers are replaced, the rest kept. With `wrongKey` the signature is made with another key, for a handler
+ * that must refuse it. Without a timestamp in the provider's scheme (GitHub, GitLab, Shopify, Linear) only the
+ * signature changes.
+ */
+export function signHeaders(
+    headers: ReadonlyArray<[string, string]>,
+    body: Buffer,
+    secret: WebhookSecret,
+    timestampSeconds: number,
+    wrongKey = false
+): Array<[string, string]> {
+    const key = wrongKey ? `${secret.secret}-not-the-signing-secret` : secret.secret
+    const t = String(timestampSeconds)
+    const set = new Map<string, string>()
+    switch (secret.provider) {
+        case 'stripe':
+            set.set('stripe-signature', `t=${t},v1=${hmac(key, Buffer.concat([Buffer.from(`${t}.`), body]), 'hex')}`)
+            break
+        case 'github':
+            set.set('x-hub-signature-256', `sha256=${hmac(key, body, 'hex')}`)
+            break
+        case 'gitlab':
+            set.set('x-gitlab-token', key)
+            break
+        case 'shopify':
+            set.set('x-shopify-hmac-sha256', hmac(key, body, 'base64'))
+            break
+        case 'slack':
+            set.set('x-slack-request-timestamp', t)
+            set.set('x-slack-signature', `v0=${hmac(key, Buffer.concat([Buffer.from(`v0:${t}:`), body]), 'hex')}`)
+            break
+        case 'svix': {
+            const lower = new Map(headers.map(([name, value]) => [name.toLowerCase(), value]))
+            const prefix = lower.has('webhook-id') && !lower.has('svix-id') ? 'webhook' : 'svix'
+            const id = lower.get(`${prefix}-id`) ?? 'msg_hopwire'
+            const raw = Buffer.from(key.startsWith('whsec_') ? key.slice(6) : key, 'base64')
+            const signature = createHmac('sha256', wrongKey ? Buffer.concat([raw, Buffer.from('x')]) : raw)
+                .update(Buffer.concat([Buffer.from(`${id}.${t}.`), body]))
+                .digest('base64')
+            set.set(`${prefix}-id`, id)
+            set.set(`${prefix}-timestamp`, t)
+            set.set(`${prefix}-signature`, `v1,${signature}`)
+            break
+        }
+        case 'paddle':
+            set.set('paddle-signature', `ts=${t};h1=${hmac(key, Buffer.concat([Buffer.from(`${t}:`), body]), 'hex')}`)
+            break
+        case 'linear':
+            set.set('linear-signature', hmac(key, body, 'hex'))
+            break
+    }
+    const kept = headers.filter(([name]) => !set.has(name.toLowerCase()))
+    return [...kept, ...set.entries()]
+}
+
+/** Whether a request carries a signature of `provider`: only those are signed again. */
+export function signedBy(headers: ReadonlyArray<[string, string]>, provider: SignedProvider): boolean {
+    return VERIFIERS[provider].signs(new Map(headers.map(([name, value]) => [name.toLowerCase(), value])))
+}

@@ -1,3 +1,4 @@
+import { formatDrift } from '../shapes.js'
 import type { WebhookSecret } from '../signature.js'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
@@ -143,6 +144,7 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
         relay: options.relay,
         onRelayEvent: (event) => options.print(formatRelayEvent(event)),
         onPeerEvent: (event) => options.print(formatPeerEvent(event)),
+        onDrift: (drift) => options.print(formatDrift(drift)),
         bootstrap: options.bootstrap,
         inspectorFiles: options.inspectorFiles,
         agent: options.agent,

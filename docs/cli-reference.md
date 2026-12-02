@@ -665,6 +665,68 @@ hopwire watch 5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f -
 
 ---
 
+## Traffic tools: snapshot, verify, chaos, fix
+
+They work with the requests a tunnel recorded. `snapshot` and `fix` talk to a tunnel running on the same data directory, through its agent socket as `hopwire mcp` does, so start one with `hopwire http` or `hopwire up` first (not with `--no-agent`). `verify` and `chaos` only need the snapshot file and the address of your service, so they also run in CI. Nothing goes to our servers.
+
+### hopwire snapshot
+
+```text
+hopwire snapshot <file> [--since 30m] [--last 200] [--service <name>] [--path <text>]
+```
+
+Writes the requests of the running tunnel, oldest first, to a new file (it never overwrites one). Replays and WebSocket handshakes are left out. `--since` takes `30s`, `30m`, `2h` or `1d` (default `30m`), `--last` at most that many of the newest (default 200), `--service` and `--path` narrow it down. The file holds headers and bodies as captured, credentials and customer data included, and is readable for your user only: read it before you commit or share it.
+
+### hopwire verify
+
+```text
+hopwire verify <file> --target <url> [--webhook-secret <provider>=<VARIABLE> ...] [--strict] [--ignore <field> ...]
+```
+
+Sends every request of the snapshot, in order, to `--target` (an http origin such as `http://127.0.0.1:3000` or `http://app:3000`, or just a port) and compares each answer with the recorded one: the status must be the same, and a JSON body must have the same keys and value types, so ids and timestamps may differ. `--strict` compares values too; `--ignore data.created` leaves a field out (repeatable). One `pass` or `FAIL` line per request; the exit code is 1 when one did not match, so it can run in CI.
+
+Recorded webhook signatures are too old for any handler that checks them. With `--webhook-secret stripe=STRIPE_WEBHOOK_SECRET` the Stripe webhooks are signed again with the current time and the secret from that environment variable (Stripe, GitHub, GitLab, Shopify, Slack, Svix, Paddle, Linear). Without it, `verify` says so when signed webhooks failed.
+
+### hopwire chaos
+
+```text
+hopwire chaos <file> --target <url> [--webhook-secret <provider>=<VARIABLE> ...]
+```
+
+Delivers the webhooks of the snapshot the way providers really do, in four rounds, and says per round whether your handler held:
+
+| Round | What is sent | Passes when |
+|---|---|---|
+| duplicate delivery | every webhook twice in a row | both are answered 2xx |
+| out of order | all webhooks in reverse order | every one is answered 2xx |
+| wrong signature | every signed webhook, signed with another key | every one is refused with 4xx |
+| stale signature | every webhook whose signature carries a time (Stripe, Slack, Svix, Paddle), signed 10 minutes ago | every one is refused with 4xx |
+
+- Only webhooks that were answered 2xx when they were recorded take part.
+- Every round sends copies with ids of their own (`evt_1QfX` becomes `evt_1QfXhw1...`, the same in every webhook, so an `invoice.paid` still names its `invoice`), so your handler sees new events each round and not the ones it already took. A handler that looks those ids up at the provider fails on them.
+- A copy is a new body, so signed webhooks need `--webhook-secret` for their provider; without it they are skipped, and said so.
+- The exit code is 1 when a round failed. Chaos sees answers only: check in your own data that a duplicate did not charge, mail or ship twice.
+
+### hopwire fix
+
+```text
+hopwire fix [<exchange-id>] [--watch <dir> ...] [--webhook-secret <provider>=<VARIABLE> ...]
+```
+
+Takes a request that failed (default: the newest one of the running tunnel that ended in 4xx or 5xx) and sends it again through the tunnel at once and after every change to the files under `--watch` (default: the working directory; `.git`, `node_modules`, `vendor`, `storage`, `tmp` and log files are not watched), a second after the last change. It ends with exit code 0 at the first 2xx or 3xx: `Fixed        after 3 attempts: 500 → 200`. A 502 right after a change is taken for a service that is restarting and tried again.
+
+Its first lines name the exchange and a task to give your coding agent, if it has the Hopwire MCP server: read the request with `hopwire_get_exchange`, its log lines with `hopwire_get_logs`, change the code, check with `hopwire_replay`. With `--webhook-secret` the webhook is signed again for every attempt.
+
+### Payload drift
+
+`hopwire http` and `hopwire up` learn the shape of the JSON bodies of every provider's events (the paths of their fields and the types of their values, never the values, in `shapes.json` of the data directory). When a new body of an event differs from what this machine saw before, a line says how:
+
+```text
+Drift        stripe invoice.paid: new data.object.parent; missing data.object.subscription (against 12 earlier requests since 2026-11-20)
+```
+
+A field counts as new after 3 earlier requests of the event, and as missing when it was in every one of at least 5.
+
 ## Profiles
 
 An API token acts in one organisation. If you belong to several (your own and a team you were invited to, say), keep one login per organisation in a named profile and switch between them:

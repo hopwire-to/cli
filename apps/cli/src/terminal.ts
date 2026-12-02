@@ -114,7 +114,7 @@ const URL_PATTERN = /https?:\/\/[^\s"'<>()]*[^\s"'<>().,;:]/g
 const LABEL_WIDTH = 13
 
 /** Labels that warn. */
-const WARNING_LABELS = new Set(['Notice', 'Limit'])
+const WARNING_LABELS = new Set(['Notice', 'Limit', 'Drift'])
 
 /** The line every tunnel prints after its facts, in the words of output.ts. */
 const WAITING_LINE = 'Requests appear below as they arrive: method, path, status, duration. Press Ctrl+C to stop.'

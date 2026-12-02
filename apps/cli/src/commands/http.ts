@@ -1,3 +1,4 @@
+import { formatDrift } from '../shapes.js'
 import type { WebhookSecret } from '../signature.js'
 import type { BridgeEvent } from '../edge-bridge.js'
 import type { HopwireError } from '../errors.js'
@@ -143,6 +144,7 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
         relay: options.relay,
         onRelayEvent: (event) => options.print(formatRelayEvent(event)),
         onPeerEvent: (event) => options.print(formatPeerEvent(event)),
+        onDrift: (drift) => options.print(formatDrift(drift)),
         bootstrap: options.bootstrap,
         inspectorFiles: options.inspectorFiles,
         agent: options.agent,

@@ -83,6 +83,26 @@ describe('the process entry point', { timeout: 30_000 }, () => {
         expect(err[2]).toContain('--webhook-secret names stripe twice')
     })
 
+    it.each([
+        [['verify', 'a.json'], 'hopwire verify needs --target <url>'],
+        [['chaos', 'a.json', '--target', 'https://example.com'], 'hopwire chaos needs --target <url>'],
+        [['snapshot', 'a.json', '--since', 'yesterday'], '--since must be a time such as 30s, 30m, 2h or 1d'],
+        [['snapshot', 'a.json', '--last', '0'], '--last must be a number of requests between 1 and 5000'],
+        [['snapshot'], 'hopwire snapshot needs the file to write'],
+        [['fix', 'a', 'b'], 'Too many arguments; the command is hopwire fix [<exchange-id>]'],
+        [['verify', 'a.json', '--target', '3000', '--watch', 'x'], '--watch is not an option of hopwire verify'],
+    ])('refuses a wrong command line of the traffic tools: %j', async (argv, sentence) => {
+        await main(proc(argv))
+        expect(exits).toEqual([2])
+        expect(err[0]).toContain(sentence)
+    })
+
+    it('says that no tunnel runs when snapshot or fix need one', async () => {
+        await main(proc(['snapshot', path.join(dir, 'out.json')]))
+        expect(exits).toEqual([1])
+        expect(err[0]).toMatch(/hopwire http <port>/)
+    })
+
     it('exits with 1 for a public tunnel without an account or the URL of an edge', async () => {
         await main(proc(['http', '3000', '--public']))
 

@@ -21,6 +21,11 @@ import { startMcp, type RunningMcp } from './commands/mcp.js'
 import { rotate } from './commands/rotate.js'
 import { startUp, type RunningUp } from './commands/up.js'
 import { startWatch, type RunningWatch } from './commands/watch.js'
+import { chaos } from './commands/chaos.js'
+import { startFix, type RunningFix } from './commands/fix.js'
+import { snapshot } from './commands/snapshot.js'
+import { verify } from './commands/verify.js'
+import { parseTarget } from './traffic.js'
 import { ConfigError, isServiceName, loadConfig, type HopwireConfig } from './config.js'
 import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js'
 import { loadOrCreateIdentity } from './identity.js'
@@ -82,6 +87,13 @@ Commands:
                               hopwire.yaml) to read or to paste into a bug report. It is sent nowhere
   hopwire mcp                 An MCP server for a coding agent on this machine (stdio): it reads and replays
                               the traffic of a tunnel running on the same data directory
+  hopwire snapshot <file>     Write the requests a running tunnel recorded to a file, for verify and chaos
+  hopwire verify <file>       Send the requests of a snapshot to your service and compare every answer with
+                              the recorded one; exits 1 when one differs (for CI)
+  hopwire chaos <file>        Deliver the webhooks of a snapshot the way providers do: twice, out of order,
+                              with a wrong and with an old signature; says whether your handler held
+  hopwire fix [<exchange-id>] Replay a failed request through the running tunnel after every file change until
+                              it passes (default: the newest that failed)
 
 Options for http:
   --listen <port>        Loopback port of the entry point (default ${LOCAL_ENTRY_DEFAULT_PORT}, 0 picks a free one)
@@ -203,6 +215,26 @@ Options for watch:
                          show next to them. They stay on this machine
   --force                As for http: stop the tunnel that holds the data directory first
 
+Options for snapshot:
+  --since <time>         Only requests of the last 30s, 30m, 2h or 1d (default 30m)
+  --last <n>             At most the newest n requests (default 200)
+  --service <name>       Only requests of this service
+  --path <text>          Only requests whose path contains this text
+
+Options for verify and chaos:
+  --target <url>         Where the requests go: an http origin such as http://127.0.0.1:3000 or a port
+  --webhook-secret <provider>=<VARIABLE>
+                         Sign the webhooks of that provider again with the secret in that environment variable,
+                         since recorded signatures are too old for every provider; repeatable
+  --strict               verify only: compare values too, not only the shape of JSON answers
+  --ignore <field>       verify only: leave a field out, as a dotted path such as data.created; repeatable
+
+Options for fix:
+  --watch <dir>          A folder whose changes start a new attempt (default the working directory);
+                         repeatable
+  --webhook-secret <provider>=<VARIABLE>
+                         Sign the webhook again for every attempt, as for verify
+
 Global options:
   --data-dir <path>      Where identity, traffic log and the API token are stored (default $HOPWIRE_HOME or
                          ~/.hopwire)
@@ -252,7 +284,7 @@ export interface CliIo {
 }
 
 /** Whatever a command left running; `close` stops it. */
-export type Running = RunningTunnel | RunningUp | RunningConnect | RunningWatch | RunningMcp
+export type Running = RunningTunnel | RunningUp | RunningConnect | RunningWatch | RunningMcp | RunningFix
 
 /** Options every command takes, and the ones of each command. Anything else is a usage error. */
 const GLOBAL_OPTIONS = ['help', 'version', 'data-dir', 'profile']
@@ -288,6 +320,10 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     profiles: [],
     use: [],
     mcp: ['read-only'],
+    snapshot: ['since', 'last', 'service', 'path'],
+    verify: ['target', 'webhook-secret', 'strict', 'ignore'],
+    chaos: ['target', 'webhook-secret'],
+    fix: ['watch', 'webhook-secret'],
     doctor: ['network'],
 }
 
@@ -333,6 +369,79 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     const profile = resolveProfile(values.profile, io.env)
     // The login a command uses: the profile it names, else the current one of the data directory
     const store: AccountRef = { dataDir, profile }
+
+    if (command === 'snapshot') {
+        noMoreArguments(rest, 1, 'hopwire snapshot <file>')
+        const file = rest[0] ?? ''
+        if (file === '') {
+            throw new UsageError('hopwire snapshot needs the file to write, for example hooks.snapshot.json')
+        }
+        const last = values.last === undefined ? 200 : Number(values.last)
+        if (!Number.isInteger(last) || last < 1 || last > 5000) {
+            throw new UsageError('--last must be a number of requests between 1 and 5000')
+        }
+        if (values.service !== undefined && !isServiceName(values.service)) {
+            throw new UsageError('--service must be the name of a service')
+        }
+        if (values.path === '') {
+            throw new UsageError('--path needs the text to look for in the path')
+        }
+        await snapshot({
+            dataDir,
+            file: path.resolve(io.cwd ?? process.cwd(), file),
+            shown: file,
+            sinceMs: parseDuration(values.since ?? '30m'),
+            last,
+            service: values.service,
+            pathContains: values.path,
+            print: io.print,
+            signal: io.signal,
+        })
+        return null
+    }
+
+    if (command === 'verify' || command === 'chaos') {
+        noMoreArguments(rest, 1, `hopwire ${command} <file>`)
+        const file = rest[0] ?? ''
+        if (file === '') {
+            throw new UsageError(`hopwire ${command} needs a snapshot file, written with hopwire snapshot <file>`)
+        }
+        const target = values.target === undefined ? null : parseTarget(values.target)
+        if (target === null) {
+            throw new UsageError(
+                `hopwire ${command} needs --target <url>: an http origin without a path, such as http://127.0.0.1:3000, or a port`
+            )
+        }
+        const secrets = parseWebhookSecrets(values['webhook-secret'], io.env)
+        const where = path.resolve(io.cwd ?? process.cwd(), file)
+        if (command === 'verify') {
+            await verify({
+                file: where,
+                shown: file,
+                target,
+                secrets,
+                strict: values.strict ?? false,
+                ignore: values.ignore ?? [],
+                print: io.print,
+            })
+        } else {
+            await chaos({ file: where, shown: file, target, secrets, print: io.print })
+        }
+        return null
+    }
+
+    if (command === 'fix') {
+        noMoreArguments(rest, 1, 'hopwire fix [<exchange-id>]')
+        const cwd = io.cwd ?? process.cwd()
+        return startFix({
+            dataDir,
+            id: rest[0] ?? null,
+            watch: (values.watch ?? ['.']).map((folder) => path.resolve(cwd, folder)),
+            secrets: parseWebhookSecrets(values['webhook-secret'], io.env),
+            print: io.print,
+            signal: io.signal,
+        })
+    }
 
     if (command === 'id') {
         noMoreArguments(rest, 0, 'hopwire id')
@@ -601,6 +710,16 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     return Object.assign(running, { webhookSecrets })
 }
 
+/** 30s, 30m, 2h, 1d as milliseconds. */
+function parseDuration(value: string): number {
+    const match = /^(\d{1,6})(s|m|h|d)$/.exec(value)
+    if (match === null) {
+        throw new UsageError('--since must be a time such as 30s, 30m, 2h or 1d')
+    }
+    const unit = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[match[2] as 's' | 'm' | 'h' | 'd']
+    return Number(match[1]) * unit
+}
+
 /** --webhook-secret <provider>=<VARIABLE>, repeatable: each provider once. */
 function parseWebhookSecrets(values: string[] | undefined, env: NodeJS.ProcessEnv): WebhookSecret[] {
     const named: Array<{ provider: SignedProvider; variable: string }> = []
@@ -839,6 +958,13 @@ function parse(argv: string[]) {
                 'share-logs': { type: 'boolean' },
                 'log-request-id': { type: 'boolean' },
                 'webhook-secret': { type: 'string', multiple: true },
+                since: { type: 'string' },
+                last: { type: 'string' },
+                path: { type: 'string' },
+                target: { type: 'string' },
+                strict: { type: 'boolean' },
+                ignore: { type: 'string', multiple: true },
+                watch: { type: 'string', multiple: true },
                 'read-only': { type: 'boolean' },
                 api: { type: 'string' },
                 token: { type: 'boolean' },

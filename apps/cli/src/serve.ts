@@ -16,6 +16,7 @@ import { InFlightExchanges, followLogFile, type LogFileSpec } from './log-follow
 import type { ExchangeLog } from './log.js'
 import type { Admission, BootstrapNode } from './p2p.js'
 import { createProxyServer } from './proxy-server.js'
+import { ShapeBook, type Drift } from './shapes.js'
 import { Supervisor } from './supervisor.js'
 import type { RelayListenerEvent, RelayOption } from './relay.js'
 import type { TeamEvent, TeamKeySource } from './team-keys.js'
@@ -130,6 +131,8 @@ export interface ServeOptions {
     /** A line about a followed log file: gone, unreadable, a limit reached */
     onLogNotice?: (serviceName: string, line: string) => void
     onExchange: (exchange: CapturedExchange) => void
+    /** A webhook whose JSON body differs from what this machine saw of the same event before (payload drift) */
+    onDrift?: (drift: Drift) => void
     onLogError: (serviceName: string) => void
     /** A change of the connection to the edge of one public service */
     onBridgeEvent: (serviceName: string, event: BridgeEvent) => void
@@ -219,6 +222,31 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
         }
         const shareLogs = options.share && options.shareLogs === true
 
+        // Payload drift: the shapes of earlier webhooks, kept in the data directory; saved a moment after a change
+        const shapes = await ShapeBook.open(options.dataDir)
+        let saving: NodeJS.Timeout | null = null
+        const saveShapes = (): void => {
+            saving = null
+            void shapes.save().catch(() => {})
+        }
+        supervisor.add('servers', async () => {
+            if (saving !== null) {
+                clearTimeout(saving)
+                await shapes.save().catch(() => {})
+            }
+        })
+        const onExchange = (exchange: CapturedExchange): void => {
+            options.onExchange(exchange)
+            const drift = shapes.observe(exchange)
+            if (drift !== null) {
+                options.onDrift?.(drift)
+            }
+            if (exchange.source !== 'replay' && saving === null) {
+                saving = setTimeout(saveShapes, 2000)
+                saving.unref()
+            }
+        }
+
         const interceptors = new Map<string, Interceptor>()
         const inFlight = new Map<string, InFlightExchanges>()
         const services: ServedService[] = []
@@ -236,7 +264,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 logRequestId: options.logRequestId === true && tracked !== undefined,
                 allowAgents: options.share && options.allowAgents === true,
                 captureWebSocketMessages: options.captureWebSocketMessages ?? true,
-                onExchange: options.onExchange,
+                onExchange,
                 onLogError: () => {
                     if (!storeClosing) {
                         options.onLogError(service.name)

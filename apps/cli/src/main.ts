@@ -1,5 +1,5 @@
 import type { CliIo, Running } from './cli.js'
-import { HopwireError, UsageError, unexpectedFailure } from './errors.js'
+import { ChecksFailed, HopwireError, UsageError, unexpectedFailure } from './errors.js'
 import { DOCS_URL } from './output.js'
 import { superviseProcess, type ShutdownSignal } from './supervisor.js'
 
@@ -81,7 +81,9 @@ export async function main(proc: MainProcess): Promise<void> {
         }
         fail(
             error instanceof HopwireError ? error.message : unexpectedFailure(error),
-            proc.failure !== undefined && error instanceof HopwireError ? TROUBLESHOOTING_HINT : null
+            proc.failure !== undefined && error instanceof HopwireError && !(error instanceof ChecksFailed)
+                ? TROUBLESHOOTING_HINT
+                : null
         )
         proc.exit(1)
     }

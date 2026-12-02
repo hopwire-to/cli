@@ -4,6 +4,9 @@ export class HopwireError extends Error {}
 /** A wrong command line; the CLI exits with code 2. */
 export class UsageError extends HopwireError {}
 
+/** Checks that ran and found what they look for (hopwire verify, chaos): exit code 1, no troubleshooting hint. */
+export class ChecksFailed extends HopwireError {}
+
 /**
  * A failure that may pass by itself: a server that cannot be reached, answers with a server error or limits the
  * rate. Whoever can wait tries again later; whoever cannot reports the sentence like any other HopwireError.

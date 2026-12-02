@@ -26,6 +26,12 @@ export function decorate(line: string): string {
     if (line === 'Next steps') {
         return paint(line, BOLD)
     }
+    // A check of verify or chaos: its verdict first
+    const verdict = /^(pass|FAIL|skip)( {2}.*)$/.exec(line)
+    if (verdict !== null) {
+        const [, word = '', rest = ''] = verdict
+        return `${paint(word, word === 'pass' ? `${BOLD};${GREEN}` : word === 'FAIL' ? `${BOLD};${RED}` : DIM)}${rest}`
+    }
     if (line.startsWith('Requests appear below') || line === 'Press Ctrl+C to stop.') {
         return paint(line, DIM)
     }
