@@ -104,3 +104,53 @@ describe('the signature of a webhook', () => {
         }
     })
 })
+
+describe('a GitLab webhook', () => {
+    // A signing token as GitLab hands it out: whsec_ and the base64 of the key
+    const TOKEN = 'whsec_c2lnbmluZy1rZXk='
+    const KEY = Buffer.from('c2lnbmluZy1rZXk=', 'base64')
+    const signedByGitlab = (key: Buffer = KEY): Array<[string, string]> => [
+        ['X-Gitlab-Event', 'Push Hook'],
+        ['webhook-id', 'f5e5f430-f57b-4e6e-9fac-d9128cd7232f'],
+        ['webhook-timestamp', String(T)],
+        ['webhook-signature', `v1,${b64(key, `f5e5f430-f57b-4e6e-9fac-d9128cd7232f.${T}.${BODY}`)}`],
+    ]
+
+    it('signed with a signing token is valid with that token, and tells its age', () => {
+        const check = checkSignature(request(signedByGitlab()), secret('gitlab', TOKEN), NOW)
+        expect(check).toMatchObject({ result: 'valid', provider: 'gitlab', ageMs: 60_000 })
+    })
+
+    it('signed with another key is wrong', () => {
+        const check = checkSignature(request(signedByGitlab(Buffer.from('other'))), secret('gitlab', TOKEN), NOW)
+        expect(check).toMatchObject({ result: 'invalid', provider: 'gitlab' })
+    })
+
+    it('is not taken for a Svix webhook', () => {
+        expect(checkSignature(request(signedByGitlab()), secret('svix', TOKEN), NOW)).toBeNull()
+        const both = [...secret('svix', 'whsec_b3RoZXI='), ...secret('gitlab', TOKEN)]
+        expect(checkSignature(request(signedByGitlab()), both, NOW)).toMatchObject({
+            result: 'valid',
+            provider: 'gitlab',
+        })
+    })
+
+    it('with a signing token and a secret token checks the one whose secret was named', () => {
+        const headers: Array<[string, string]> = [...signedByGitlab(), ['X-Gitlab-Token', 'plain-secret-token']]
+        expect(checkSignature(request(headers), secret('gitlab', TOKEN), NOW)).toMatchObject({
+            result: 'valid',
+            ageMs: 60_000,
+        })
+        expect(checkSignature(request(headers), secret('gitlab', 'plain-secret-token'), NOW)).toMatchObject({
+            result: 'valid',
+            ageMs: null,
+        })
+    })
+
+    it('signed with a signing token says so when the secret named is a secret token', () => {
+        expect(checkSignature(request(signedByGitlab()), secret('gitlab', 'plain-secret-token'), NOW)).toMatchObject({
+            result: 'invalid',
+            reason: 'this webhook is signed with a signing token (whsec_...), and the secret named is not one',
+        })
+    })
+})

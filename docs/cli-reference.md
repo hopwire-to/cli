@@ -202,7 +202,7 @@ The first line says what runs: the entry point and where it leads, the public UR
 
 The last two lines show what came in and what just happened, and the keys of the view that is open.
 
-A request a webhook provider sent (Stripe, GitHub, GitLab, Shopify, Slack, Linear, Paddle, PayPal, Twilio, Svix) shows the provider and the event next to its path, read from its headers and body on your machine. With `--webhook-secret <provider>=<VARIABLE>` (or `services.<name>.webhooks` in `hopwire.yaml`), each webhook of that provider also shows whether its signature is valid (✓), wrong (✗) or could not be checked (?); the opened request says why. The secret is read from that environment variable, never from the command line, and stays on your machine. After a replay one line says what changed against the original: status, body and duration.
+A request a webhook provider sent (Stripe, GitHub, GitLab, Shopify, Slack, Linear, Paddle, PayPal, Twilio, Svix) shows the provider and the event next to its path, read from its headers and body on your machine. With `--webhook-secret <provider>=<VARIABLE>` (or `services.<name>.webhooks` in `hopwire.yaml`), each webhook of that provider also shows whether its signature is valid (✓), wrong (✗) or could not be checked (?); the opened request says why. The secret is read from that environment variable, never from the command line, and stays on your machine. For GitLab, name either the webhook's signing token (`whsec_...`, GitLab 19.0 and later, checked against `webhook-signature`) or its secret token (compared with `X-Gitlab-Token`); a webhook that carries both is checked against the one you named. After a replay one line says what changed against the original: status, body and duration.
 
 Keys in the Requests tab:
 
@@ -723,7 +723,7 @@ Delivers the webhooks of the snapshot the way providers really do, in four round
 | duplicate delivery | every webhook twice in a row | both are answered 2xx |
 | out of order | all webhooks in reverse order | every one is answered 2xx |
 | wrong signature | every signed webhook, signed with another key | every one is refused with 4xx |
-| stale signature | every webhook whose signature carries a time (Stripe, Slack, Svix, Paddle), signed 10 minutes ago | every one is refused with 4xx |
+| stale signature | every webhook whose signature carries a time (Stripe, Slack, Svix, Paddle, GitLab with a signing token), signed 10 minutes ago | every one is refused with 4xx |
 
 - Only webhooks that were answered 2xx when they were recorded take part.
 - Every round sends copies with ids of their own (`evt_1QfX` becomes `evt_1QfXhw1...`, the same in every webhook, so an `invoice.paid` still names its `invoice`), so your handler sees new events each round and not the ones it already took. A handler that looks those ids up at the provider fails on them.

@@ -12,7 +12,7 @@ import { snapshot } from '../src/commands/snapshot.js'
 import { verify } from '../src/commands/verify.js'
 import { ChecksFailed, HopwireError } from '../src/errors.js'
 import type { AgentClient, ApiAnswer } from '../src/mcp/client.js'
-import { checkSignature, signHeaders, type WebhookSecret } from '../src/signature.js'
+import { carriesTime, checkSignature, signHeaders, type WebhookSecret } from '../src/signature.js'
 import { compareAnswer, parseTarget, readSnapshot, writeSnapshot, type Answer } from '../src/traffic.js'
 
 const SECRET: WebhookSecret = { provider: 'stripe', secret: 'whsec_test_EXAMPLE', variable: 'STRIPE_WEBHOOK_SECRET' }
@@ -304,6 +304,19 @@ describe('the traffic tools', () => {
             // Words with an underscore are no ids
             expect(body(freshCopy(webhook({ type: 'payment_intent', id: 'evt_9' }), 't')).type).toBe('payment_intent')
         })
+
+        it('keeps the rest of the body byte for byte, numbers above 2^53 included', () => {
+            const recorded =
+                '{\n  "id": 820982911946154508,\n  "admin_graphql_api_id": "gid://shopify/Order/820982911946154508",\n  "evt_1A": "in_1A",\n  "line": { "price": 19.90, "ref": "in_1A" }\n}'
+            const exchange = webhook({})
+            const copy = freshCopy(
+                { ...exchange, request: { ...exchange.request, bodyBase64: Buffer.from(recorded).toString('base64') } },
+                'hw1x'
+            )
+            expect(Buffer.from(copy.request.bodyBase64, 'base64').toString()).toBe(
+                '{\n  "id": 820982911946154508,\n  "admin_graphql_api_id": "gid://shopify/Order/820982911946154508",\n  "evt_1A": "in_1Ahw1x",\n  "line": { "price": 19.90, "ref": "in_1Ahw1x" }\n}'
+            )
+        })
     })
 
     describe('fix', () => {
@@ -448,6 +461,27 @@ describe('targets and signing', () => {
             }
             expect(checkSignature(wrong, [secret], now * 1000)?.result).toBe('invalid')
         }
+        // A GitLab webhook signed with a signing token is signed again, with a time of its own, so it can be stale
+        const gitlab: WebhookSecret = { provider: 'gitlab', secret: 'whsec_c2lnbmluZy1rZXk=', variable: 'GITLAB' }
+        const recorded: Array<[string, string]> = [
+            ['X-Gitlab-Event', 'Push Hook'],
+            ['webhook-id', 'f5e5f430'],
+            ['webhook-timestamp', '1'],
+            ['webhook-signature', 'v1,recorded'],
+            ['X-Gitlab-Token', 'plain-secret-token'],
+        ]
+        const fresh = signHeaders(recorded, body, gitlab, now)
+        expect(fresh.find(([name]) => name.toLowerCase() === 'webhook-timestamp')?.[1]).toBe(String(now))
+        expect(fresh.find(([name]) => name === 'X-Gitlab-Token')?.[1]).toBe('plain-secret-token')
+        expect(carriesTime(recorded, gitlab)).toBe(true)
+        expect(carriesTime([['X-Gitlab-Token', 'plain-secret-token']], gitlab)).toBe(false)
+        const resignedGitlab = { ...exchange, request: { ...exchange.request, headers: fresh } }
+        expect(checkSignature(resignedGitlab, [gitlab], now * 1000)).toMatchObject({ result: 'valid', ageMs: 0 })
+        const stale = signHeaders(recorded, body, gitlab, now - 600)
+        expect(
+            checkSignature({ ...exchange, request: { ...exchange.request, headers: stale } }, [gitlab], now * 1000)
+        ).toMatchObject({ result: 'valid', ageMs: 600_000 })
+
         // The recorded Stripe signature is replaced, not added to
         const resigned = signHeaders(exchange.request.headers, body, SECRET, now)
         expect(resigned.filter(([name]) => name.toLowerCase() === 'stripe-signature')).toHaveLength(1)

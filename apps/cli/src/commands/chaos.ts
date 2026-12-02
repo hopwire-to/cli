@@ -1,7 +1,7 @@
 import type { CapturedExchange } from '@hopwire/protocol'
 import { ChecksFailed, HopwireError } from '../errors.js'
 import { printable } from '../output.js'
-import { isSignedProvider, signedBy, type WebhookSecret } from '../signature.js'
+import { carriesTime, isSignedProvider, signedBy, type WebhookSecret } from '../signature.js'
 import { readSnapshot, send, type Answer } from '../traffic.js'
 import { recogniseWebhook } from '../webhook.js'
 import { requestLabel, secretFor } from './verify.js'
@@ -19,9 +19,6 @@ export interface ChaosOptions {
 
 /** How far in the past a stale signature is made: twice the five minutes providers allow by default. */
 const STALE_SECONDS = 10 * 60
-
-/** Providers whose signatures carry a time, so a stale one can be made. */
-const TIMESTAMPED = new Set(['stripe', 'slack', 'svix', 'paddle'])
 
 interface Outcome {
     exchange: CapturedExchange
@@ -41,29 +38,29 @@ const DELIVERY_HEADERS = new Set([
     'webhook-id',
 ])
 
+/** A JSON string literal, and the colon after it when it is the name of a member. */
+const STRING_LITERAL = /"(?:[^"\\]|\\.)*"(\s*:)?/g
+
 /**
- * A copy of a webhook whose ids are new: every string in the JSON body that looks like a provider id gets `tag`
+ * A copy of a webhook whose ids are new: every string value in the JSON body that looks like a provider id gets `tag`
  * appended, the same way in every webhook, so related events still name each other; delivery id headers too. The
+ * rest of the body stays byte for byte as recorded (numbers above 2^53 included, which a parse would round). The
  * signature is made again when it is sent.
  */
 export function freshCopy(exchange: CapturedExchange, tag: string): CapturedExchange {
     const { request } = exchange
     let bodyBase64 = request.bodyBase64
+    const text = Buffer.from(request.bodyBase64, 'base64').toString('utf8')
     try {
-        const parsed: unknown = JSON.parse(Buffer.from(request.bodyBase64, 'base64').toString('utf8'))
-        const rewrite = (value: unknown): unknown => {
-            if (typeof value === 'string') {
-                return ID.test(value) ? `${value}${tag}` : value
+        JSON.parse(text)
+        const rewritten = text.replace(STRING_LITERAL, (literal: string, name: string | undefined) => {
+            if (name !== undefined) {
+                return literal
             }
-            if (Array.isArray(value)) {
-                return value.map(rewrite)
-            }
-            if (typeof value === 'object' && value !== null) {
-                return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, rewrite(child)]))
-            }
-            return value
-        }
-        bodyBase64 = Buffer.from(JSON.stringify(rewrite(parsed))).toString('base64')
+            const value = JSON.parse(literal) as string
+            return ID.test(value) ? JSON.stringify(`${value}${tag}`) : literal
+        })
+        bodyBase64 = Buffer.from(rewritten).toString('base64')
     } catch {
         // Not JSON: sent as it is
     }
@@ -219,7 +216,10 @@ export async function chaos(options: ChaosOptions): Promise<void> {
             'a webhook with a wrong signature was not refused with 4xx; anyone who knows the URL can send events'
         )
 
-        const timed = signed.filter((exchange) => TIMESTAMPED.has(recogniseWebhook(exchange)?.provider ?? ''))
+        const timed = signed.filter((exchange) => {
+            const secret = secretFor(exchange, options.secrets)
+            return secret !== undefined && carriesTime(exchange.request.headers, secret)
+        })
         if (timed.length === 0) {
             options.print('skip  stale signature: the signatures of these providers carry no time')
         } else {

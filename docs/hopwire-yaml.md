@@ -513,7 +513,7 @@ services:
             github: GITHUB_WEBHOOK_SECRET
 ```
 
-- Providers: `stripe`, `github`, `gitlab`, `shopify`, `slack`, `svix` (Clerk, Resend and others send through Svix), `paddle`, `linear`.
+- Providers: `stripe`, `github`, `gitlab`, `shopify`, `slack`, `svix` (Clerk, Resend and others send through Svix), `paddle`, `linear`. For `gitlab`, the variable holds either the webhook's signing token (`whsec_...`) or its secret token.
 - The file names the variable, never the secret, so it can stay in Git. A variable that is not set, or is empty, stops the start.
 - The check runs on your machine over what was captured. The secret is not printed, not written to the traffic log and not sent anywhere. Nothing is refused because of the result: the request reaches your service either way.
 - A valid signature older than five minutes is marked in amber: the libraries of Stripe, Slack and Svix refuse those by default. A replay keeps the original signature, so this is what a replayed webhook shows.
