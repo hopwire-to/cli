@@ -386,7 +386,7 @@ describe('hopwire login and hopwire logout', () => {
     })
 
     it('describes both commands in the usage', async () => {
-        await run(['--help'], io())
+        await run(['help', '--all'], io())
 
         expect(output()).toContain('hopwire login')
         expect(output()).toContain('hopwire logout')
@@ -491,7 +491,7 @@ describe('hopwire login and hopwire logout', () => {
         })
 
         it('describes the commands and the option in the usage', async () => {
-            await run(['--help'], io())
+            await run(['help', '--all'], io())
 
             expect(output()).toContain('hopwire profiles')
             expect(output()).toContain('hopwire use <profile>')

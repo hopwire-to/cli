@@ -54,8 +54,8 @@ describe('the built binary', { timeout: 30_000 }, () => {
 
         expect(code).toBe(0)
         expect(stdout.startsWith('Usage: hopwire <command>\n')).toBe(true)
-        expect(stdout).toContain('hopwire http <port>')
-        expect(stdout).toContain('hopwire up')
+        expect(stdout).toContain('  http <port>')
+        expect(stdout).toContain('hopwire help --all')
         expect(stderr).toBe('')
     })
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import type { CapturedExchange } from '@hopwire/protocol'
+import type { Running } from './cli.js'
 import { openBrowser } from './browser.js'
 import { main } from './main.js'
 import { formatExchange } from './output.js'
@@ -9,16 +10,21 @@ import { wantsColor } from './style.js'
 import { LiveFeed } from './live.js'
 import { STARTING, Spinner, TerminalScreen, hopFrames, terminalLook } from './terminal.js'
 import { readVersion } from './version.js'
+import { App } from './tui/app.js'
+import { Facts, tunnelInfo } from './tui/model.js'
+import { Screen } from './tui/screen.js'
 
 const argv = process.argv.slice(2)
 const look = terminalLook(process.env)
-const color = wantsColor(process.stdout, process.env)
-const colorErrors = wantsColor(process.stderr, process.env)
+// --plain: the lines a pipe gets, on a terminal too. No colour, no keys, nothing redrawn
+const plain = argv.includes('--plain')
+const color = !plain && wantsColor(process.stdout, process.env)
+const colorErrors = !plain && wantsColor(process.stderr, process.env)
 
 // A command that runs a tunnel, not its help: only these get the spinner and the keys
 const command = argv[0] ?? ''
 const tunnel = command in STARTING && !argv.some((arg) => arg === '--help' || arg === '-h' || arg === '--version')
-const keys = tunnel && process.stdin.isTTY === true && command !== 'connect'
+const keys = tunnel && !plain && process.stdin.isTTY === true && command !== 'connect'
 // hopwire --version on a terminal shows the mark beside the version; a script reading it gets the bare version
 const versionOnly = argv.length === 1 && argv[0] === '--version'
 
@@ -38,9 +44,29 @@ const spinner =
 spinner?.start()
 const quiet = (): void => spinner?.stop()
 
-// A tunnel's feed on a colour terminal: rows scroll above a status line that stays put
+// On a terminal with a keyboard http, up and watch take the whole window once they run: the full-screen view.
+// Until then their lines are kept, not shown; a start that fails prints them as before
+const fullScreen = keys && color && process.stdout.isTTY === true
+const facts = fullScreen ? new Facts() : null
+let app: App | null = null
+let held: Array<{ error: boolean; line: string }> | null = fullScreen ? [] : null
+/** What was written to standard error while the view ran, with its time: shown again after it is gone */
+const problems: Array<{ at: number; line: string }> = []
+const release = (): void => {
+    if (held !== null) {
+        const lines = held
+        held = null
+        for (const { error, line } of lines) {
+            ;(error ? process.stderr : process.stdout).write(`${line}\n`)
+        }
+    }
+}
+// A start that was stopped or failed never opened the view: its lines are shown as they would have been
+process.once('exit', release)
+
+// A tunnel's feed on a colour terminal without a keyboard: rows scroll above a status line that stays put
 const live =
-    tunnel && color && screen !== null
+    tunnel && color && !fullScreen && screen !== null
         ? new LiveFeed(screen, process.stdout, () => process.stdout.columns ?? 100)
         : null
 process.once('exit', () => live?.stop())
@@ -72,6 +98,89 @@ const hop = (): void => {
     }
 }
 
+/**
+ * Opens the full-screen view for a tunnel that runs: the terminal goes into raw mode and the alternate screen, and
+ * both are given back when the process exits, however it does.
+ */
+function openView(info: NonNullable<ReturnType<typeof tunnelInfo>>, known: Facts, running: Running): App {
+    let rowWidth = 100
+    const rows = new TerminalScreen({ look, width: () => rowWidth, version: readVersion(), shortcuts: false })
+    if ((running.kind === 'http' || running.kind === 'up') && running.webhookSecrets !== undefined) {
+        rows.checkSignatures(running.webhookSecrets)
+    }
+    const dataDir = argv.findIndex((arg) => arg === '--data-dir' || arg.startsWith('--data-dir='))
+    const dataDirValue =
+        dataDir < 0
+            ? null
+            : (argv[dataDir] ?? '').includes('=')
+              ? (argv[dataDir] ?? '').split('=')[1]
+              : argv[dataDir + 1]
+    const view = new Screen(process.stdout, () => opened.draw())
+    const opened = new App(view, {
+        version: readVersion(),
+        info,
+        facts: known,
+        extraArgs: dataDirValue === null || dataDirValue === undefined ? '' : ` --data-dir ${dataDirValue}`,
+        ui: {
+            look,
+            row: (entry, width) => {
+                rowWidth = width
+                return rows.row(entry.exchange, entry.label)
+            },
+            signature: (entry) => rows.signatureOf(entry.exchange),
+            now: Date.now,
+        },
+        actions: {
+            openBrowser: (url) => openBrowser(url),
+            copy: (text) => copyToClipboard(text, (escape) => view.control(escape)),
+            replay: replayThroughInspector,
+            fetchJson: async (url) => {
+                const response = await fetch(url)
+                if (!response.ok) {
+                    throw new Error(`the inspector answered ${response.status}`)
+                }
+                return response.json()
+            },
+            interrupt: () => process.kill(process.pid, 'SIGINT'),
+        },
+    })
+    known.start()
+    held = null
+    const input = process.stdin
+    const onData = (chunk: string): void => opened.input(chunk)
+    input.setRawMode(true)
+    input.setEncoding('utf8')
+    input.resume()
+    input.on('data', onData)
+    let closed = false
+    const close = (): void => {
+        if (closed) {
+            return
+        }
+        closed = true
+        input.off('data', onData)
+        input.setRawMode(false)
+        input.pause()
+        view.stop()
+        // The window of the shell is back: what ran, and what went wrong at the end
+        process.stdout.write(`${opened.summary().join('\n')}\n`)
+        for (const problem of problems) {
+            if (Date.now() - problem.at < 3000) {
+                process.stderr.write(`${problem.line}\n`)
+            }
+        }
+    }
+    process.once('exit', close)
+    // A crash prints its trace after this: on the window of the shell, not on the view that is about to go
+    process.once('uncaughtExceptionMonitor', close)
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+        process.on(signal, () => opened.stopping())
+    }
+    view.start()
+    opened.draw()
+    return opened
+}
+
 // Without the live feed (no colour), the newest exchange is still noted for the r key
 let last: CapturedExchange | null = null
 let markShown = false
@@ -80,6 +189,16 @@ await main({
     argv,
     env: process.env,
     print: (line) => {
+        if (app !== null) {
+            app.line(line)
+            return
+        }
+        if (held !== null && facts !== null && screen !== null) {
+            quiet()
+            facts.line(line)
+            held.push({ error: false, line: screen.render(line) })
+            return
+        }
         if (color && screen !== null && (versionOnly || line.startsWith('Logged in '))) {
             hop()
         }
@@ -87,6 +206,17 @@ await main({
     },
     error: (line) => {
         quiet()
+        if (app !== null) {
+            problems.push({ at: Date.now(), line })
+            app.problem(line)
+            return
+        }
+        // A notice while the tunnel starts: kept with the lines of the start, and on record in the Status tab
+        if (held !== null && facts !== null) {
+            facts.note(line)
+            held.push({ error: true, line })
+            return
+        }
         const write = (): unknown => process.stderr.write(`${line}\n`)
         if (live === null) {
             write()
@@ -124,6 +254,10 @@ await main({
         color || keys
             ? (exchange, label = '') => {
                   quiet()
+                  if (app !== null) {
+                      app.exchange(exchange, label)
+                      return
+                  }
                   if (exchange.source !== 'replay') {
                       last = exchange
                   }
@@ -138,6 +272,12 @@ await main({
             : undefined,
     started: (running) => {
         quiet()
+        const info = fullScreen && facts !== null ? tunnelInfo(running) : null
+        if (info !== null && facts !== null) {
+            app = openView(info, facts, running)
+            return
+        }
+        release()
         const target = shortcutTarget(running)
         // The signing secrets named on the command line or in hopwire.yaml: webhook rows show their signature
         if (
@@ -173,6 +313,7 @@ await main({
         colorErrors && screen !== null
             ? (message, hint) => {
                   quiet()
+                  release()
                   process.stderr.write(`${screen.failure(message, hint)}\n`)
               }
             : undefined,

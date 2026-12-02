@@ -35,7 +35,7 @@ Start your service on port 3000, then run:
 hopwire http 3000
 ```
 
-Hopwire prints one line per fact and keeps running:
+In a terminal Hopwire takes the whole window: the requests as they arrive, and tabs for what to share, the tools, the status and the keys (see [the full-screen view](./cli-reference.md#the-full-screen-view)). The facts of the start are in its Status tab (key `4`). With `--plain`, or piped, it prints them as lines and keeps running:
 
 ```text
 Mode         private (local only, no network connection beyond loopback)
@@ -124,4 +124,4 @@ A wrong command line exits with code 2 and points to `hopwire --help`; every oth
 - **Get a public URL (public mode).** `hopwire http 3000 --public` serves the service under a public HTTPS URL through the edge. It needs an account: run `hopwire login` first, which also names the edge.
 - **Run several services at once.** Run `hopwire init` in the project directory: it asks for each service and its port and writes a commented `hopwire.yaml`. Then `hopwire up` starts them all: one traffic log and one inspector for all of them.
 - **See your service's log next to the traffic.** `hopwire http 8000 --log storage/logs/laravel.log` shows the new entries of that file in the inspector, linked to the request they were written during. They stay on your machine. See [Log files](./cli-reference.md#log-files).
-- **See every option.** `hopwire --help`.
+- **See every option.** `hopwire --help` lists the commands, `hopwire http --help` the options of one, `hopwire help --all` everything on one page.

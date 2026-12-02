@@ -45,7 +45,7 @@ These work with every command.
 | --- | --- | --- |
 | `--data-dir <path>` | `$HOPWIRE_HOME`, or `~/.hopwire` | Where identity, traffic log and the API token are stored |
 | `--profile <name>` | `$HOPWIRE_PROFILE`, or the current profile | Use the login of this profile for this command only. See [Profiles](#profiles) |
-| `-h`, `--help` | | Show the help and exit, whatever command is given |
+| `-h`, `--help` | | Show the help and exit: after a command (`hopwire http --help`) its options in a line each with examples, otherwise every command on one screen. `hopwire help <command>` is the same, and `hopwire help --all` prints every option with its full text on one page |
 | `--version` | | Print the version and exit |
 
 Options can stand before or after the command and its argument. A value that starts with a hyphen has to be written as `--option=<value>`.
@@ -184,23 +184,46 @@ Logs         laravel  storage/logs/laravel.log
 Notice       Teammates who watch this log see new entries of laravel.log. Logs often hold secrets and other people's data.
 ```
 
-After the startup lines Hopwire prints a short `Next steps` block: where to send requests, what to send to whom (the public URL, or the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in) and a link to the guide for that mode. `hopwire up`, `hopwire connect`, `hopwire watch` and `hopwire login` end with such a block too. In a terminal Hopwire shows a spinner while the tunnel starts, colours labels and status codes, makes URLs clickable where the terminal supports links, and shows each request as a row with time, method, path, status, duration, response size and where it came from (`local`, `p2p`, `public`, `replay`; `ws` for a WebSocket); set the environment variable `NO_COLOR` to turn that off. Output that is piped or written to a file is always plain text.
+Piped, written to a file, or with `--plain`, Hopwire prints its startup lines and then a short `Next steps` block: where to send requests, what to send to whom (the public URL, or the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in) and a link to the guide for that mode. `hopwire up`, `hopwire connect`, `hopwire watch` and `hopwire login` end with such a block too. That output is always plain text. Where Hopwire prints coloured lines on a terminal (`connect`, `login`, a start that fails), links are only sent to terminals known to support them (iTerm, VS Code, WezTerm, kitty, Ghostty, Windows Terminal, GNOME Terminal); elsewhere the URL is plain text, which most terminals open with Cmd+click or Ctrl+click, and `FORCE_HYPERLINK=1` or `0` overrides the guess.
 
-While `hopwire http`, `hopwire up` or `hopwire watch` runs in a terminal, a status line stays under the requests: how many came in, how many ended in 4xx or 5xx, the median and slowest duration, a sparkline of the last minute, whether the edge connection stands (public tunnels) and how many teammates are watching or connected (shared tunnels). A request a webhook provider sent (Stripe, GitHub, GitLab, Shopify, Slack, Linear, Paddle, PayPal, Twilio, Svix) shows the provider and the event next to its path, read from its headers and body on your machine. Under a replay a line says what changed against the original: status, body and duration. With `--webhook-secret <provider>=<VARIABLE>` (or `services.<name>.webhooks` in `hopwire.yaml`), each webhook of that provider also shows whether its signature is valid (✓), wrong (✗) or could not be checked (?); Enter on it says why. The secret is read from that environment variable, never from the command line, and stays on your machine.
+### The full-screen view
 
-Single keys act on the running tunnel:
+In a terminal `hopwire http`, `hopwire up` and `hopwire watch` take the whole window once the tunnel runs, and give it back when they stop. `--plain`, `NO_COLOR`, a pipe or a file get the plain lines instead.
+
+The first line says what runs: the entry point and where it leads, the public URL, and a dot each for the edge connection (public tunnels), the teammates who are watching or connected (shared tunnels) and the agent socket. The second line is the navigation:
+
+| Tab | Key | What it holds |
+|-----|-----|---------------|
+| Requests | `1` | The requests as they arrive, the newest at the bottom: time, method, path, status, duration, response size and where each came from (`local`, `p2p`, `public`, `replay`; `ws` for a WebSocket). `hopwire up` puts the service in front |
+| Share | `2` | What to send to whom: the public URL, and the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in. Enter copies the picked one |
+| Tools | `3` | `hopwire fix`, `snapshot`, `verify` and `chaos` and the setup command for a coding agent, each with a line about what it does. Enter copies the command, filled in for this tunnel, to run in a second terminal |
+| Status | `4` | The facts of the start (mode, forwarding, keys, agent socket, log files, notices) and what happened since: the edge connection lost and back, teammates coming and going, limits. A dot marks the tab while a problem has not been looked at |
+| Help | `?` | The keys |
+
+The last two lines show what came in and what just happened, and the keys of the view that is open.
+
+A request a webhook provider sent (Stripe, GitHub, GitLab, Shopify, Slack, Linear, Paddle, PayPal, Twilio, Svix) shows the provider and the event next to its path, read from its headers and body on your machine. With `--webhook-secret <provider>=<VARIABLE>` (or `services.<name>.webhooks` in `hopwire.yaml`), each webhook of that provider also shows whether its signature is valid (✓), wrong (✗) or could not be checked (?); the opened request says why. The secret is read from that environment variable, never from the command line, and stays on your machine. After a replay one line says what changed against the original: status, body and duration.
+
+Keys in the Requests tab:
 
 | Key | What it does |
 |-----|--------------|
-| ↑ and ↓ | Pick a request; the status line names it. ↓ past the newest follows new requests again, and so does Esc |
-| Enter | Shows the picked request (or the newest) under the feed: headers and body of request and response. Values of `Authorization`, `Cookie` and similar headers are shortened, since the terminal keeps its scrollback |
-| `i` | Opens the picked request in the inspector |
-| `r` | Replays the picked request (or the newest), as the inspector's Replay button does |
-| `y` | Copies the picked request (or the newest) as a `curl` command to the entry point on this machine (the replay target with `hopwire watch`). The line after it names any `Authorization` or `Cookie` header it carries, and says so when the body had to be left out |
+| ↑ and ↓ | Pick a request. While one is picked the list stands still, and the footer counts the requests that came in below. Page up, Page down and Home move further |
+| End or Esc | Follow the newest request again. Esc a second time clears the filter |
+| Enter | Opens the picked request (or the newest): Request and Response with all headers and the whole body, Messages for a WebSocket, Logs with `--log`. Tab moves between them, ↑ and ↓ scroll, Esc goes back to the same row. Values of `Authorization`, `Cookie` and similar headers are shortened. In a window of 140 columns or more the request opens beside the list |
+| Space | The actions for the request, in words: Replay, Fix until it passes, Copy as curl, Open in the inspector |
+| `r` | Replays the request, as the inspector's Replay button does |
+| `f` | Copies `hopwire fix <id>` for the request, to run in a second terminal |
+| `y` | Copies the request as a `curl` command to the entry point on this machine (the replay target with `hopwire watch`). The footer names any `Authorization` or `Cookie` header it carries, and says so when the body had to be left out |
+| `i` | Opens the request in the inspector |
+| `/` | Filters the list by text: path, method, status, provider, event, service |
+| `e` | Shows failed requests only (status 400 and above), and all again |
 | `o` | Opens the inspector in your browser |
 | `c` | Copies the public URL (a tunnel with a public URL only) |
-| `q` or Ctrl+C | Stops, as Ctrl+C always does |
-| `?` | Lists the keys |
+| ← and → | The tab before and after |
+| `q` or Ctrl+C | Stops, as Ctrl+C always does. The terminal then shows one line about the run |
+
+The mouse works too: click a tab, a request (a second click opens it), a key in the last line, an entry of the actions menu, or the public URL in the first line, which opens in the browser; the wheel scrolls. While the view runs, selecting text with the mouse needs the modifier key of the terminal: Option in iTerm and Apple Terminal, Shift in most others.
 
 A shared tunnel also prints a `Peer` line when a teammate starts or stops watching the log, or connects with `hopwire connect`, with the start and end of the key of their machine (what `hopwire id` prints there).
 

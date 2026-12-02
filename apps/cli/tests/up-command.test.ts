@@ -542,7 +542,7 @@ services:
         })
 
         it('is part of the help', async () => {
-            await run(['--help'], io())
+            await run(['help', '--all'], io())
 
             expect(lines.join('\n')).toContain('hopwire up')
             expect(lines.join('\n')).toContain('--config <path>')

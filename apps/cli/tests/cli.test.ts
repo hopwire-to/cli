@@ -31,8 +31,8 @@ describe('hopwire command line', () => {
         await rm(dir, { recursive: true, force: true })
     })
 
-    it('prints usage without a command', async () => {
-        expect(await run([], io())).toBeNull()
+    it('prints the full reference for hopwire help --all', async () => {
+        expect(await run(['help', '--all'], io())).toBeNull()
         expect(lines.join('\n')).toContain('hopwire http <port>')
         expect(lines.join('\n')).toContain('hopwire up')
         expect(lines.join('\n')).toContain('hopwire id')
@@ -77,7 +77,7 @@ describe('hopwire command line', () => {
     })
 
     it('prints usage that names every global option', async () => {
-        expect(await run(['--help'], io())).toBeNull()
+        expect(await run(['help', '--all'], io())).toBeNull()
         expect(lines.join('\n')).toContain('--data-dir <path>')
         expect(lines.join('\n')).toContain('-h, --help')
         expect(lines.join('\n')).toContain('--version')
@@ -275,7 +275,7 @@ describe('hopwire command line', () => {
         const argv = ['http', '3000', '--listen', '0', '--no-inspect', '--public']
 
         it('is described in the usage together with what it needs', async () => {
-            await run(['--help'], io())
+            await run(['help', '--all'], io())
 
             expect(lines.join('\n')).toContain('--public')
             expect(lines.join('\n')).toContain('--subdomain <name>')

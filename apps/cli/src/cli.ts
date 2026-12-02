@@ -28,6 +28,7 @@ import { verify } from './commands/verify.js'
 import { parseTarget } from './traffic.js'
 import { ConfigError, isServiceName, loadConfig, type HopwireConfig } from './config.js'
 import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js'
+import { commandHelp, overview } from './help.js'
 import { loadOrCreateIdentity } from './identity.js'
 import { defaultLogName, isFollowablePath, type LogFileSpec } from './log-follow.js'
 import { DOCS_URL, printable, type ExchangeSink } from './output.js'
@@ -145,6 +146,7 @@ Options for http:
                          Checks the signatures of a provider's webhooks with the signing secret in that
                          environment variable and shows the result next to each request; repeatable. Providers:
                          ${SIGNED_PROVIDERS.join(', ')}
+  --plain                Print lines, as a pipe gets them, instead of the full-screen view of a terminal
 
 Options for init:
   --config <path>        The file to write (default ${HOPWIRE_YAML_FILE} in the working directory). An existing file
@@ -168,6 +170,7 @@ Options for up:
                          p2p.team in the file is --team of http, p2p.relay is --relay (and turns on p2p.team)
   --no-agent, --agent    As for http, for every service; agent: false in the file turns it off too
   --force                As for http: stop the tunnel that holds the data directory first
+  --plain                As for http
 
 Options for login:
   --api <url>            The URL of the control plane; default: the one of the last login on this data
@@ -214,6 +217,7 @@ Options for watch:
   --log <path>           As for http: follow a log file of your own service, so the entries of your replays
                          show next to them. They stay on this machine
   --force                As for http: stop the tunnel that holds the data directory first
+  --plain                As for http
 
 Options for snapshot:
   --since <time>         Only requests of the last 30s, 30m, 2h or 1d (default 30m)
@@ -240,7 +244,8 @@ Global options:
                          ~/.hopwire)
   --profile <name>       Use the login of this profile for this command only, not the current one (default
                          $HOPWIRE_PROFILE); identity, traffic log and inspector are the same for every profile
-  -h, --help             Show this help
+  -h, --help             Show the help: of a command after its name (hopwire http --help), else the overview;
+                         hopwire help --all prints this page
   --version              Show the version
 `
 
@@ -309,12 +314,13 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
         'agent',
         'no-agent',
         'force',
+        'plain',
     ],
-    up: ['config', 'agent', 'no-agent', 'force'],
+    up: ['config', 'agent', 'no-agent', 'force', 'plain'],
     id: [],
     rotate: [],
     connect: ['port', 'service', 'allow-host', 'team', 'relay'],
-    watch: ['replay-target', 'inspect', 'team', 'relay', 'agent', 'log', 'force'],
+    watch: ['replay-target', 'inspect', 'team', 'relay', 'agent', 'log', 'force', 'plain'],
     login: ['api', 'token', 'no-browser'],
     logout: [],
     profiles: [],
@@ -337,8 +343,14 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     const { values, positionals } = parse(argv)
     const [command, ...rest] = positionals
 
-    if (values.help) {
+    // hopwire help --all: the full reference; hopwire <command> --help and hopwire help <command>: one command
+    if (values.all && (values.help || command === 'help')) {
         io.print(USAGE)
+        return null
+    }
+    if (values.help || command === 'help') {
+        const about = command === 'help' ? rest[0] : command
+        io.print((about === undefined ? null : commandHelp(about)) ?? overview())
         return null
     }
 
@@ -348,7 +360,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     }
 
     if (command === undefined) {
-        io.print(USAGE)
+        io.print(overview())
         return null
     }
 
@@ -859,7 +871,7 @@ async function runInit(argv: string[], io: CliIo): Promise<void> {
     }
     const { values, positionals } = parsed
     if (values.help) {
-        io.print(USAGE)
+        io.print(commandHelp('init') ?? overview())
         return
     }
     if (values.version) {
@@ -930,6 +942,8 @@ function parse(argv: string[]) {
             allowPositionals: true,
             options: {
                 help: { type: 'boolean', short: 'h' },
+                all: { type: 'boolean' },
+                plain: { type: 'boolean' },
                 version: { type: 'boolean' },
                 listen: { type: 'string' },
                 inspect: { type: 'string' },

@@ -14,7 +14,7 @@ import { recogniseWebhook } from './webhook.js'
 type Rgb = readonly [number, number, number]
 
 /** A colour as 24-bit value and as one of the 16 basic colours of terminals without true colour. */
-interface Tone {
+export interface Tone {
     rgb: Rgb
     basic: string
 }
@@ -80,15 +80,40 @@ export function terminalLook(env: NodeJS.ProcessEnv): TerminalLook {
     return {
         truecolor: /^(truecolor|24bit)$/i.test(env.COLORTERM ?? ''),
         palette: background === 7 || background === 15 ? LIGHT : DARK,
-        // The Linux console prints the escape as text
-        links: env.TERM !== 'linux',
+        links: supportsHyperlinks(env),
     }
+}
+
+/**
+ * Whether the terminal turns OSC 8 into a link. Only terminals known to do it get the escape; the others show the URL
+ * as text, which they find by themselves (Cmd+click in Apple Terminal). FORCE_HYPERLINK=1 or 0 overrides, as other
+ * command line tools read it.
+ */
+export function supportsHyperlinks(env: NodeJS.ProcessEnv): boolean {
+    if (env.FORCE_HYPERLINK !== undefined && env.FORCE_HYPERLINK !== '') {
+        return env.FORCE_HYPERLINK !== '0' && env.FORCE_HYPERLINK.toLowerCase() !== 'false'
+    }
+    // Inside tmux or screen the escape only passes when they are set up for it
+    if (env.TMUX !== undefined || /^(screen|tmux)/.test(env.TERM ?? '')) {
+        return false
+    }
+    if (['iTerm.app', 'WezTerm', 'vscode', 'ghostty', 'Hyper', 'WarpTerminal'].includes(env.TERM_PROGRAM ?? '')) {
+        return true
+    }
+    if (env.KITTY_WINDOW_ID !== undefined || env.WT_SESSION !== undefined || env.DOMTERM !== undefined) {
+        return true
+    }
+    if (/^(xterm-kitty|xterm-ghostty|alacritty|foot)/.test(env.TERM ?? '')) {
+        return true
+    }
+    // GNOME Terminal and the other VTE terminals since 0.50
+    return Number(env.VTE_VERSION ?? '0') >= 5000
 }
 
 const RESET = '\u001b[0m'
 
 /** Text in a colour, optionally bold. */
-function paint(look: TerminalLook, text: string, tone: Tone | null, bold = false): string {
+export function paint(look: TerminalLook, text: string, tone: Tone | null, bold = false): string {
     if (text === '') {
         return ''
     }
@@ -203,6 +228,11 @@ export class TerminalScreen {
             const ofService = secrets.get(exchange.serviceName)
             return ofService === undefined || ofService.length === 0 ? null : checkSignature(exchange, ofService)
         }
+    }
+
+    /** The signature check of a webhook row; null without a secret for its service or for a request that is none. */
+    signatureOf(exchange: CapturedExchange): SignatureCheck | null {
+        return recogniseWebhook(exchange) === null ? null : this.verify(exchange)
     }
 
     private get look(): TerminalLook {
@@ -619,7 +649,7 @@ export function sparkline(counts: readonly number[]): string {
         .join('')
 }
 
-const SOURCE_WORDS: Record<string, string> = {
+export const SOURCE_WORDS: Record<string, string> = {
     local: 'local',
     p2p_peer: 'from a teammate',
     public_edge: 'through the edge',
@@ -631,7 +661,7 @@ const DETAIL_HEADERS = 14
 const DETAIL_BODY_LINES = 24
 
 /** Headers whose values are credentials: shown shortened in the details block. */
-const CREDENTIAL_HEADERS = new Set([
+export const CREDENTIAL_HEADERS = new Set([
     'authorization',
     'proxy-authorization',
     'cookie',
@@ -641,7 +671,7 @@ const CREDENTIAL_HEADERS = new Set([
 ])
 
 /** The first characters of a secret, enough to tell two apart. */
-function hidden(value: string): string {
+export function hidden(value: string): string {
     return value.length <= 8 ? '••••' : `${value.slice(0, 6)}… (${value.length} characters)`
 }
 
@@ -666,7 +696,7 @@ export function bodyLines(body: Buffer, truncated: boolean): string[] {
 }
 
 /** The mark of a signature check in a row and in the details. */
-function signatureMark(check: SignatureCheck, palette: Palette): { symbol: string; tone: Tone } {
+export function signatureMark(check: SignatureCheck, palette: Palette): { symbol: string; tone: Tone } {
     switch (check.result) {
         case 'valid':
             return check.ageMs !== null && check.ageMs > TOLERANCE_MS
@@ -697,7 +727,7 @@ export function signatureSentence(check: SignatureCheck): string {
 }
 
 /** The time of day as HH:MM:SS on this machine's clock. */
-function clock(timestamp: number): string {
+export function clock(timestamp: number): string {
     const date = new Date(timestamp)
     return [date.getHours(), date.getMinutes(), date.getSeconds()]
         .map((part) => String(part).padStart(2, '0'))
@@ -758,7 +788,7 @@ function sourceTag(exchange: CapturedExchange, look: TerminalLook): string {
     }
 }
 
-function statusTone(palette: Palette, status: number): Tone {
+export function statusTone(palette: Palette, status: number): Tone {
     if (status >= 500) {
         return palette.err
     }

@@ -29,7 +29,7 @@ function visible(text: string): string {
 
 function screen(options: Partial<ScreenOptions> = {}): TerminalScreen {
     return new TerminalScreen({
-        look: terminalLook({}),
+        look: terminalLook({ TERM_PROGRAM: 'iTerm.app' }),
         width: () => 100,
         version: '1.2.3',
         shortcuts: true,
@@ -57,6 +57,15 @@ describe('the look of the terminal', () => {
         expect(terminalLook({ COLORFGBG: '0;15' }).palette.green.rgb).toEqual([0x00, 0x7a, 0x33])
         expect(terminalLook({ COLORFGBG: '15;0' }).palette.green.rgb).toEqual([0x00, 0xff, 0x66])
         expect(terminalLook({ TERM: 'linux' }).links).toBe(false)
+        // Only terminals known to turn OSC 8 into a link get it; the others find a URL in the text themselves
+        expect(terminalLook({ TERM_PROGRAM: 'Apple_Terminal' }).links).toBe(false)
+        expect(terminalLook({ TERM_PROGRAM: 'iTerm.app' }).links).toBe(true)
+        expect(terminalLook({ TERM_PROGRAM: 'vscode' }).links).toBe(true)
+        expect(terminalLook({ WT_SESSION: 'x' }).links).toBe(true)
+        expect(terminalLook({ VTE_VERSION: '7600' }).links).toBe(true)
+        expect(terminalLook({ TERM_PROGRAM: 'iTerm.app', TMUX: '/tmp/x' }).links).toBe(false)
+        expect(terminalLook({ FORCE_HYPERLINK: '1' }).links).toBe(true)
+        expect(terminalLook({ TERM_PROGRAM: 'iTerm.app', FORCE_HYPERLINK: '0' }).links).toBe(false)
     })
 
     it('uses 24-bit colours only where the terminal has them', () => {
