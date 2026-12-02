@@ -120,6 +120,14 @@ export class Facts {
 
     constructor(private readonly now: () => number = Date.now) {}
 
+    /** The tunnel is started again with other settings: its lines are the facts from now on. */
+    reset(): void {
+        this.facts.length = 0
+        this.started = false
+        this.edge = null
+        this.teammates.clear()
+    }
+
     /** The tunnel runs: from now on a line is something that happened, not a fact of the start. */
     start(): void {
         this.started = true

@@ -5,6 +5,7 @@ import { Facts, tunnelInfo, type TunnelInfo } from '../src/tui/model.js'
 import { Screen, type ScreenOutput } from '../src/tui/screen.js'
 import { plain, width } from '../src/tui/text.js'
 import { TerminalScreen, terminalLook } from '../src/terminal.js'
+import type { SettingsAccess, TunnelSettings } from '../src/settings.js'
 
 let next = 0
 
@@ -59,12 +60,23 @@ interface Harness {
     opened: string[]
     replayed: string[]
     interrupts: number
+    applied: TunnelSettings[]
+    saved: TunnelSettings[]
     out: ScreenOutput
     settle: () => Promise<void>
 }
 
 function harness(
-    options: { info?: Partial<TunnelInfo>; columns?: number; rows?: number; extraArgs?: string } = {}
+    options: {
+        info?: Partial<TunnelInfo>
+        columns?: number
+        rows?: number
+        extraArgs?: string
+        /** The tunnel has a Settings tab with these settings */
+        settings?: TunnelSettings
+        /** A restart with these settings fails with this sentence */
+        refuses?: (settings: TunnelSettings) => string | null
+    } = {}
 ): Harness {
     const out: ScreenOutput = {
         columns: options.columns ?? 100,
@@ -82,7 +94,23 @@ function harness(
     facts.line('Next steps')
     facts.line('  Send a teammate one or both keys.')
     facts.start()
-    const state = { copied: [] as string[], opened: [] as string[], replayed: [] as string[], interrupts: 0 }
+    const state = {
+        copied: [] as string[],
+        opened: [] as string[],
+        replayed: [] as string[],
+        interrupts: 0,
+        applied: [] as TunnelSettings[],
+        saved: [] as TunnelSettings[],
+    }
+    const access = (current: TunnelSettings): SettingsAccess => ({
+        current,
+        file: { shown: 'hopwire.yaml', exists: false },
+        save: (settings) => {
+            state.saved.push(settings)
+            return Promise.resolve('Created hopwire.yaml; hopwire up starts this tunnel from now on.')
+        },
+    })
+    let running = options.settings
     const actions: AppActions = {
         openBrowser: (url) => {
             state.opened.push(url)
@@ -100,6 +128,16 @@ function harness(
         interrupt: () => {
             state.interrupts += 1
         },
+        applySettings: (settings) => {
+            state.applied.push(settings)
+            const problem = options.refuses?.(settings) ?? null
+            running = problem === null ? settings : running
+            return Promise.resolve({
+                info: { ...INFO, ...options.info, peerKey: running?.share ? 'b'.repeat(64) : null },
+                access: running === undefined ? null : access(running),
+                problem,
+            })
+        },
     }
     const screen = new Screen(out, () => {})
     screen.start()
@@ -108,6 +146,7 @@ function harness(
         info: { ...INFO, ...options.info },
         facts,
         extraArgs: options.extraArgs,
+        settings: options.settings === undefined ? null : access(options.settings),
         actions,
         ui: {
             look,
@@ -151,6 +190,12 @@ function harness(
         },
         get interrupts() {
             return state.interrupts
+        },
+        get applied() {
+            return state.applied
+        },
+        get saved() {
+            return state.saved
         },
         out,
         settle: () => new Promise((resolve) => setImmediate(resolve)),
@@ -553,6 +598,154 @@ describe('the full-screen view', () => {
         expect(view.text().join('\n')).toContain("Waiting for requests in your teammate's log.")
         view.key('2')
         expect(view.text().join('\n')).toContain('The key of this machine')
+    })
+})
+
+describe('the Settings tab', () => {
+    const settings: TunnelSettings = {
+        share: false,
+        team: false,
+        relay: false,
+        websocket: true,
+        agent: true,
+        services: [{ name: 'default', public: false }],
+    }
+
+    it('is there for a tunnel with settings only', () => {
+        const without = harness()
+        expect(without.text()[1]).toBe('  1 Requests    2 Share    3 Tools    4 Status    ? Help')
+        without.key('5')
+        expect(without.app.state.tab).toBe('requests')
+
+        const view = harness({ settings, rows: 22 })
+        expect(view.text()[1]).toBe('  1 Requests    2 Share    3 Tools    4 Status    5 Settings    ? Help')
+        view.key('5')
+        const lines = view.text().join('\n')
+        expect(lines).toContain('▌ Public URL            off   a public HTTPS address through the edge')
+        expect(lines).toContain('    Team only           -     needs sharing')
+        expect(lines).toContain('  Coding agents         on')
+        expect(lines).toContain('Changed in this run: nothing')
+        expect(lines).toContain('no hopwire.yaml here yet; saving creates it')
+        expect(view.text()[21]).toContain('enter change   s save to hopwire.yaml   q quit')
+    })
+
+    it('says what a change does and asks for how long before anything happens', async () => {
+        const view = harness({ settings, rows: 22 })
+
+        view.key('5', 'down', 'enter')
+        const box = view.text().join('\n')
+        expect(box).toContain('┌ Share with teammates')
+        expect(box).toContain('Teammates with your keys can call your service and read the')
+        expect(box).toContain('headers and bodies as captured')
+        expect(box).toContain('The tunnel restarts for it')
+        expect(box).toContain('▸ Turn on for this run')
+        expect(box).toContain('Turn on and create hopwire.yaml')
+        expect(view.text()[21]).toContain('enter choose   esc cancel')
+        expect(view.applied).toEqual([])
+
+        view.key('esc')
+        expect(view.applied).toEqual([])
+        view.key('enter', 'enter')
+        await view.settle()
+
+        expect(view.applied).toEqual([{ ...settings, share: true }])
+        expect(view.saved).toEqual([])
+        const lines = view.text().join('\n')
+        expect(lines).toContain('Share with teammates  on')
+        expect(lines).toContain('    Team only           off   only machines of your organisation (Team plan)')
+        expect(lines).toContain('Changed in this run: Share with teammates on')
+        expect(view.text()[20]).toContain('› Share with teammates: on for this run.')
+        // The header follows the tunnel that runs now
+        expect(view.text()[0]).toContain('0 teammates')
+        expect(view.text()[21]).toContain('u undo')
+    })
+
+    it('saves a change when asked, and all of them with s', async () => {
+        const view = harness({ settings, rows: 22 })
+
+        view.key('5', 'down', 'down', 'down', 'down', 'enter', 'down', 'enter')
+        await view.settle()
+        await view.settle()
+
+        expect(view.applied).toEqual([{ ...settings, websocket: false }])
+        expect(view.saved).toEqual([{ ...settings, websocket: false }])
+        expect(view.text().join('\n')).toContain('file: hopwire.yaml')
+        expect(view.text()[20]).toContain('› Created hopwire.yaml')
+
+        view.key('s')
+        await view.settle()
+        expect(view.saved).toHaveLength(2)
+    })
+
+    it('keeps the settings when the tunnel does not start with the new ones, and says why', async () => {
+        const view = harness({
+            settings,
+            rows: 22,
+            refuses: (next) =>
+                next.services[0]?.public ? '--public needs an account: run hopwire login first.' : null,
+        })
+
+        view.key('5', 'enter', 'enter')
+        await view.settle()
+
+        const lines = view.text().join('\n')
+        expect(lines).toContain('▌ Public URL            off')
+        expect(lines).toContain('Not changed: --public needs an account: run hopwire login first.')
+        expect(lines).toContain('Changed in this run: nothing')
+        expect(view.text()[21]).not.toContain('u undo')
+        expect(view.text()[1]).toContain('4 Status ●')
+    })
+
+    it('does not open a setting that needs another one, and undoes the last change', async () => {
+        const view = harness({ settings, rows: 22 })
+
+        view.key('5', 'down', 'down', 'enter')
+        expect(view.app.state.settings?.box).toBeNull()
+        expect(view.text()[20]).toContain('Team only needs sharing.')
+        view.key('u')
+        expect(view.text()[20]).toContain('Nothing was changed in this run.')
+
+        view.key('down', 'down', 'down', 'enter', 'enter')
+        await view.settle()
+        expect(view.text().join('\n')).toContain('Coding agents         off')
+        view.key('u')
+        await view.settle()
+        expect(view.applied).toEqual([{ ...settings, agent: false }, settings])
+        expect(view.text().join('\n')).toContain('Coding agents         on')
+        expect(view.text()[20]).toContain('› The last change is undone.')
+    })
+
+    it('opens the box with a click on a row and takes a click on a choice', async () => {
+        const view = harness({ settings, rows: 22 })
+
+        view.key('5')
+        view.click('WebSocket messages')
+        expect(view.app.state.settings?.box).toEqual({ id: 'websocket', choice: 0 })
+        view.click('Cancel')
+        expect(view.app.state.settings?.box).toBeNull()
+        expect(view.applied).toEqual([])
+        view.click('WebSocket messages')
+        view.click('Turn off for this run')
+        await view.settle()
+        expect(view.applied).toEqual([{ ...settings, websocket: false }])
+    })
+
+    it('has a row for the public URL of every service of hopwire up', () => {
+        const view = harness({
+            rows: 24,
+            settings: {
+                ...settings,
+                services: [
+                    { name: 'api', public: true },
+                    { name: 'web', public: false },
+                ],
+            },
+        })
+
+        view.key('5')
+        const lines = view.text().join('\n')
+        expect(lines).toContain('Public URL of api     on')
+        expect(lines).toContain('Public URL of web     off')
     })
 })
 

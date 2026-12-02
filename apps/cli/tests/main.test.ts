@@ -219,4 +219,42 @@ describe('the process entry point', { timeout: 30_000 }, () => {
         expect(err).toEqual([])
         await expect(fetch(entry)).rejects.toThrow()
     })
+
+    it('starts a tunnel again with other settings, and as it was when that start fails', async () => {
+        let restart: Parameters<NonNullable<MainProcess['started']>>[1] | undefined
+        let first: unknown
+        await main(
+            proc(['http', '3000', '--listen', '0', '--inspect', '0', '--no-agent'], {
+                started: (running, again) => {
+                    first = running
+                    restart = again
+                },
+            })
+        )
+        expect(restart).toBeDefined()
+        if (restart === undefined) {
+            return
+        }
+        const before = { share: false, team: false, relay: false, websocket: true, agent: false }
+        const services = [{ name: 'default', public: false }]
+
+        const changed = await restart({ ...before, websocket: false, services })
+        expect(changed.problem).toBeNull()
+        expect(changed.running).not.toBe(first)
+        expect(changed.running.kind === 'http' && changed.running.settings?.current.websocket).toBe(false)
+
+        // No account on this data directory: the public tunnel does not start, the tunnel runs on as it was
+        const refused = await restart({ ...before, websocket: false, services: [{ name: 'default', public: true }] })
+        expect(refused.problem).toContain('--public needs an account')
+        expect(refused.running.kind === 'http' && refused.running.settings?.current).toMatchObject({
+            websocket: false,
+            services,
+        })
+        expect(out.filter((line) => line.startsWith('Mode '))).toHaveLength(3)
+        expect(err).toEqual([])
+
+        // The process follows the tunnel that runs now
+        listeners.SIGINT.forEach((listener) => listener())
+        await expect.poll(() => exits).toEqual([0])
+    })
 })

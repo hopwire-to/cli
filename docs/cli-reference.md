@@ -199,6 +199,7 @@ The first line says what runs: the entry point and where it leads, the public UR
 | Share | `2` | What to send to whom: the public URL, and the `hopwire connect` and `hopwire watch` commands for a teammate with your keys filled in. Enter copies the picked one |
 | Tools | `3` | `hopwire fix`, `snapshot`, `verify` and `chaos` and the setup command for a coding agent, each with a line about what it does. Enter copies the command, filled in for this tunnel, to run in a second terminal |
 | Status | `4` | The facts of the start (mode, forwarding, keys, agent socket, log files, notices) for a shared tunnel who is connected right now (the start and end of each teammate's key, and whether they watch the log, are connected to the service, or both), and what happened since: the edge connection lost and back, teammates coming and going, limits. A dot marks the tab while a problem has not been looked at |
+| Settings | `5` | Who reaches the service and what is recorded, a row each (`hopwire http` and `hopwire up`). See below |
 | Help | `?` | The keys |
 
 The last two lines show what came in and what just happened, and the keys of the view that is open.
@@ -223,6 +224,16 @@ Keys in the Requests tab:
 | `c` | Copies the public URL (a tunnel with a public URL only) |
 | ← and → | The tab before and after |
 | `q` or Ctrl+C | Stops, as Ctrl+C always does. The terminal then shows one line about the run |
+
+The Settings tab changes a running tunnel: the public URL (per service with `hopwire up`), sharing with teammates, Team only and Relay, the recording of WebSocket messages, and whether a coding agent on this machine can read the traffic. A setting that needs another one says so (`needs sharing`). Enter on a row opens a box that says what the change does, and for a change that opens the service, to whom; it then asks:
+
+| Choice | What happens |
+|--------|--------------|
+| For this run | The tunnel restarts with the new setting. The next start is as before |
+| Save to `hopwire.yaml` | The same, and the setting is written to the file. With `hopwire up` that is the file it started from: one word is changed or one line added, and everything else in the file, comments included, stays as it is. With `hopwire http` there is no file: saving creates `hopwire.yaml` in the working directory, with the text `hopwire init` writes and the settings of this run, to start with `hopwire up` from then on. An existing file is never replaced |
+| Cancel | Nothing |
+
+The view stays open while the tunnel restarts, with its list, and the traffic log is the same; a request that arrives in that second or two fails, and the inspector gets a new address (its key is new on every start; `o` opens it). A change the tunnel cannot start with (no login for a public URL, a plan without Team) is not made: the tunnel runs on as it was and the tab says why. `s` saves the settings that run now, `u` undoes the last change. Ports, service names, subdomains, `--allow` keys, the Basic Auth password and webhook secrets are not changed here: they stay in the file or on the command line, and secrets are never typed into the view.
 
 The mouse works too: click a tab, a request (a second click opens it), a key in the last line, an entry of the actions menu, or the public URL in the first line, which opens in the browser; the wheel scrolls. While the view runs, selecting text with the mouse needs the modifier key of the terminal: Option in iTerm and Apple Terminal, Shift in most others.
 

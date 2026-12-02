@@ -3,9 +3,10 @@ import type { TerminalLook } from '../terminal.js'
 import { recogniseWebhook } from '../webhook.js'
 import type { Entry, Facts, Traffic, TunnelInfo } from './model.js'
 import type { Hit, Line } from './screen.js'
+import type { SettingsState } from './settings.js'
 
 /** The tabs of the navigation, in the order of the bar. */
-export const TABS = ['requests', 'share', 'tools', 'status', 'help'] as const
+export const TABS = ['requests', 'share', 'tools', 'status', 'settings', 'help'] as const
 export type Tab = (typeof TABS)[number]
 
 export const TAB_TITLES: Record<Tab, string> = {
@@ -13,11 +14,24 @@ export const TAB_TITLES: Record<Tab, string> = {
     share: 'Share',
     tools: 'Tools',
     status: 'Status',
+    settings: 'Settings',
     help: 'Help',
 }
 
 /** The key of a tab: its number, and ? for the help. */
-export const TAB_KEYS: Record<Tab, string> = { requests: '1', share: '2', tools: '3', status: '4', help: '?' }
+export const TAB_KEYS: Record<Tab, string> = {
+    requests: '1',
+    share: '2',
+    tools: '3',
+    status: '4',
+    settings: '5',
+    help: '?',
+}
+
+/** The tabs this tunnel has: Settings only where there is something to change (http and up). */
+export function tabsOf(state: State): Tab[] {
+    return TABS.filter((tab) => tab !== 'settings' || state.settings !== null)
+}
 
 export type Section = 'request' | 'response' | 'messages' | 'logs'
 
@@ -59,6 +73,10 @@ export interface State {
     /** The actions menu is open, at this entry */
     menu: number | null
     cursor: { share: number; tools: number }
+    /** The Settings tab; null for a tunnel that has none (hopwire watch) */
+    settings: SettingsState | null
+    /** The tunnel is being restarted with changed settings */
+    restarting: boolean
     scroll: { status: number; help: number }
     flash: Flash | null
     stopping: boolean

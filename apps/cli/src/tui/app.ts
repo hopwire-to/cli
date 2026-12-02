@@ -7,7 +7,19 @@ import { parseInput, type InputEvent } from './input.js'
 import { Traffic, type Facts, type TunnelInfo } from './model.js'
 import { menuItems, requestsLines, type MenuItem } from './requests.js'
 import type { Line, Screen } from './screen.js'
-import { TABS, TAB_KEYS, listWindow, sectionsOf, target, type Section, type State, type Tab, type Ui } from './state.js'
+import {
+    TAB_KEYS,
+    listWindow,
+    sectionsOf,
+    tabsOf,
+    target,
+    type Section,
+    type State,
+    type Tab,
+    type Ui,
+} from './state.js'
+import { settingValue, unavailable, withSetting, type SettingsAccess, type TunnelSettings } from '../settings.js'
+import { changeChoices, settingName, settingRows, settingsLines } from './settings.js'
 import { helpContent, scrolled, shareItems, shareLines, statusContent, tools, toolsLines } from './tabs.js'
 
 /**
@@ -26,6 +38,13 @@ export interface AppActions {
     fetchJson: (url: string) => Promise<unknown>
     /** Stops the process as Ctrl+C would */
     interrupt: () => void
+    /**
+     * Restarts the tunnel with these settings; resolves with what runs afterwards, and with the sentence of the
+     * failure when the tunnel had to be started again as it was. Undefined for a tunnel without settings
+     */
+    applySettings?: (
+        settings: TunnelSettings
+    ) => Promise<{ info: TunnelInfo; access: SettingsAccess | null; problem: string | null }>
 }
 
 export interface AppOptions {
@@ -36,6 +55,8 @@ export interface AppOptions {
     actions: AppActions
     /** Options a copied command needs to reach this tunnel */
     extraArgs?: string
+    /** What the Settings tab changes; null or left out for a tunnel without settings */
+    settings?: SettingsAccess | null
 }
 
 /** Rows of the window that are not the tab: two of the header, two rules, two of the footer. */
@@ -71,6 +92,18 @@ export class App {
             detail: null,
             menu: null,
             cursor: { share: 0, tools: 0 },
+            settings:
+                options.settings == null || options.actions.applySettings === undefined
+                    ? null
+                    : {
+                          access: options.settings,
+                          atStart: options.settings.current,
+                          history: [],
+                          cursor: 0,
+                          problem: null,
+                          box: null,
+                      },
+            restarting: false,
             scroll: { status: 0, help: 0 },
             flash: null,
             stopping: false,
@@ -110,6 +143,9 @@ export class App {
                 body = shown.lines
                 break
             }
+            case 'settings':
+                body = settingsLines(state, ui, width, height)
+                break
             case 'help': {
                 const shown = scrolled(helpContent(ui), state.scroll.help, height)
                 state.scroll.help = shown.scroll
@@ -305,6 +341,18 @@ export class App {
                 state.cursor.tools = Number(value)
                 this.copyTool()
                 break
+            case 'setting':
+                if (state.settings !== null && state.settings.box === null) {
+                    state.settings.cursor = Number(value)
+                    this.settingsKey('enter')
+                }
+                break
+            case 'choice':
+                if (state.settings?.box != null) {
+                    state.settings.box.choice = Number(value)
+                    this.settingsKey('enter')
+                }
+                break
             default:
                 break
         }
@@ -354,15 +402,20 @@ export class App {
             this.quit()
             return
         }
-        const tab = TABS.find((name) => TAB_KEYS[name] === key)
+        if (state.tab === 'settings' && state.settings?.box != null) {
+            this.settingsKey(key)
+            return
+        }
+        const tabs = tabsOf(state)
+        const tab = tabs.find((name) => TAB_KEYS[name] === key)
         if (tab !== undefined) {
             this.show(tab)
             return
         }
         const inDetail = state.tab === 'requests' && state.detail !== null
         if (!inDetail && (key === 'left' || key === 'right')) {
-            const at = TABS.indexOf(state.tab) + (key === 'right' ? 1 : -1)
-            this.show(TABS[(at + TABS.length) % TABS.length] ?? 'requests')
+            const at = tabs.indexOf(state.tab) + (key === 'right' ? 1 : -1)
+            this.show(tabs[(at + tabs.length) % tabs.length] ?? 'requests')
             return
         }
         switch (state.tab) {
@@ -379,6 +432,9 @@ export class App {
             case 'tools':
                 this.cursorKey(key, 'tools', tools(state).length, () => this.copyTool())
                 break
+            case 'settings':
+                this.settingsKey(key)
+                break
             case 'status':
                 state.scroll.status += scrollStep(key, this.bodyHeight)
                 break
@@ -386,6 +442,118 @@ export class App {
                 state.scroll.help += scrollStep(key, this.bodyHeight)
                 break
         }
+    }
+
+    /** Keys of the Settings tab and of its change box. */
+    private settingsKey(key: string): void {
+        const view = this.state.settings
+        if (view === null) {
+            return
+        }
+        const settings = view.access.current
+        const rows = settingRows(settings)
+        if (view.box !== null) {
+            const { box } = view
+            const on = !settingValue(settings, box.id)
+            const choices = changeChoices(view.access, on)
+            if (key === 'up') {
+                box.choice = Math.max(box.choice - 1, 0)
+            } else if (key === 'down') {
+                box.choice = Math.min(box.choice + 1, choices.length - 1)
+            } else if (key === 'esc' || key === 'q') {
+                view.box = null
+            } else if (key === 'enter') {
+                view.box = null
+                if (box.choice < 2) {
+                    this.change(
+                        withSetting(settings, box.id, on),
+                        box.choice === 1,
+                        `${settingName(settings, box.id)}: ${on ? 'on' : 'off'}`
+                    )
+                }
+            }
+            return
+        }
+        const row = rows[view.cursor]
+        if (key === 'up') {
+            view.cursor = Math.max(view.cursor - 1, 0)
+        } else if (key === 'down') {
+            view.cursor = Math.min(view.cursor + 1, rows.length - 1)
+        } else if ((key === 'enter' || key === 'space') && row !== undefined) {
+            const reason = settingValue(settings, row.id) ? null : unavailable(settings, row.id)
+            if (this.state.restarting) {
+                this.flash('The tunnel is restarting; one change at a time.', true, false)
+            } else if (reason !== null) {
+                this.flash(`${row.label.trim()} ${reason}.`, true, false)
+            } else {
+                view.box = { id: row.id, choice: 0 }
+            }
+        } else if (key === 's') {
+            this.save()
+        } else if (key === 'u') {
+            const before = view.history.pop()
+            if (before === undefined) {
+                this.flash('Nothing was changed in this run.', true, false)
+            } else {
+                this.change(before, false, 'The last change is undone', false, false)
+            }
+        }
+    }
+
+    /** Restarts the tunnel with changed settings, and saves them when asked. */
+    private change(next: TunnelSettings, save: boolean, done: string, remember = true, forRun = true): void {
+        const { state } = this
+        const view = state.settings
+        const apply = this.actions.applySettings
+        if (view === null || apply === undefined || state.restarting) {
+            return
+        }
+        const before = view.access.current
+        view.problem = null
+        state.restarting = true
+        this.invalidate()
+        void apply(next).then(
+            ({ info, access, problem }) => {
+                state.restarting = false
+                state.info = info
+                if (access !== null) {
+                    // What the file is, and whether it exists, is known here; a restart does not change it
+                    view.access = { ...access, file: view.access.file, save: access.save }
+                }
+                if (problem !== null) {
+                    view.problem = problem
+                    this.flash(`Not changed: ${problem}`, true)
+                } else {
+                    if (remember) {
+                        view.history.push(before)
+                    }
+                    this.flash(`${done}${save || !forRun ? '' : ' for this run'}.`)
+                    if (save) {
+                        this.save()
+                    }
+                }
+            },
+            (error: unknown) => {
+                state.restarting = false
+                this.flash(error instanceof Error ? error.message : 'The tunnel could not be started again.', true)
+            }
+        )
+    }
+
+    /** Writes the settings that run to hopwire.yaml. */
+    private save(): void {
+        const view = this.state.settings
+        if (view === null) {
+            return
+        }
+        void view.access.save(view.access.current).then(
+            (sentence) => {
+                view.access = { ...view.access, file: { ...view.access.file, exists: true } }
+                this.flash(sentence)
+            },
+            (error: unknown) =>
+                this.flash(error instanceof Error ? error.message : 'The file could not be written.', true)
+        )
     }
 
     private quit(): void {

@@ -1,7 +1,7 @@
 import { paint, type TerminalLook, type Tone } from '../terminal.js'
 import { shortKey } from '../output.js'
 import type { Hit, Line } from './screen.js'
-import { TABS, TAB_KEYS, TAB_TITLES, listWindow, target, type State, type Ui } from './state.js'
+import { TAB_KEYS, TAB_TITLES, listWindow, tabsOf, target, type State, type Ui } from './state.js'
 import { clip, sides, width as widthOf } from './text.js'
 
 /**
@@ -102,7 +102,7 @@ export function headerLine(state: State, ui: Ui, width: number): Line {
 export function tabBar(state: State, ui: Ui): Line {
     const { look } = ui
     const line = new LineBuilder().add('  ')
-    for (const tab of TABS) {
+    for (const tab of tabsOf(state)) {
         const current = tab === state.tab
         const problem = tab === 'status' && state.facts.unseenProblems > 0
         const label = `${TAB_KEYS[tab]} ${TAB_TITLES[tab]}`
@@ -174,7 +174,11 @@ export function statusLine(state: State, ui: Ui, width: number, bodyHeight: numb
         state.flash !== null && ui.now() - state.flash.at < FLASH_MS
             ? `${paint(look, '›', state.flash.problem ? palette.err : palette.green, true)} ${state.flash.problem ? paint(look, state.flash.text, palette.err) : state.flash.text}`
             : null
-    const right = state.stopping ? muted(look, 'Stopping…') : (flash ?? hint(state, ui) ?? '')
+    const right = state.stopping
+        ? muted(look, 'Stopping…')
+        : state.restarting
+          ? paint(look, 'Restarting the tunnel…', palette.info)
+          : (flash ?? hint(state, ui) ?? '')
     // What just happened matters more than the counts: it gets the room it needs
     const rightWidth = Math.min(widthOf(right), Math.max(width - 12, 0))
     return { text: sides(left, `${clip(right, rightWidth)} `, width) }
@@ -222,6 +226,23 @@ export function keysOf(state: State): Array<[string, string, string]> {
         case 'share':
         case 'tools':
             return [['↑↓', 'select', 'down'], ['enter', 'copy', 'enter'], quit]
+        case 'settings':
+            if (state.settings?.box != null) {
+                return [
+                    ['↑↓', 'select', 'down'],
+                    ['enter', 'choose', 'enter'],
+                    ['esc', 'cancel', 'esc'],
+                ]
+            }
+            return [
+                ['↑↓', 'select', 'down'],
+                ['enter', 'change', 'enter'],
+                ['s', `save to ${state.settings?.access.file.shown ?? 'hopwire.yaml'}`, 's'],
+                ...(state.settings !== null && state.settings.history.length > 0
+                    ? ([['u', 'undo', 'u']] as Array<[string, string, string]>)
+                    : []),
+                quit,
+            ]
         default:
             return [['↑↓', 'scroll', 'down'], quit]
     }

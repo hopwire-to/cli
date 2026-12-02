@@ -1,5 +1,6 @@
 import { formatDrift } from '../shapes.js'
 import type { WebhookSecret } from '../signature.js'
+import type { SettingsAccess } from '../settings.js'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { LOCAL_ENTRY_DEFAULT_PORT, RANDOM_SUBDOMAIN_BYTES, randomSubdomain } from '@hopwire/protocol'
@@ -91,6 +92,8 @@ export interface RunningUp {
     close(): Promise<void>
     /** Signing secrets of webhooks by service name, to check the signatures of rows on a terminal; set by the command line */
     webhookSecrets?: ReadonlyMap<string, readonly WebhookSecret[]>
+    /** What the Settings tab of the full-screen view changes and saves; set by the command line */
+    settings?: SettingsAccess
 }
 
 /**

@@ -29,6 +29,14 @@ import { parseTarget } from './traffic.js'
 import { ConfigError, isServiceName, loadConfig, type HopwireConfig } from './config.js'
 import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js'
 import { commandHelp, overview } from './help.js'
+import {
+    configWithSettings,
+    createConfigFile,
+    saveToConfigFile,
+    settingsOfConfig,
+    type SettingsAccess,
+    type TunnelSettings,
+} from './settings.js'
 import { loadOrCreateIdentity } from './identity.js'
 import { defaultLogName, isFollowablePath, type LogFileSpec } from './log-follow.js'
 import { DOCS_URL, printable, type ExchangeSink } from './output.js'
@@ -286,6 +294,18 @@ export interface CliIo {
     input?: () => NodeJS.ReadableStream
     /** Shows an exchange of a running tunnel as a row of the terminal; undefined prints the plain line */
     exchange?: ExchangeSink
+    /**
+     * The Settings tab of the full-screen view: the settings a restarted tunnel runs with in place of those of the
+     * command line or the file, and the hopwire.yaml an earlier save of this view created. The same object for every
+     * start of one process
+     */
+    view?: ViewSession
+}
+
+export interface ViewSession {
+    settings?: TunnelSettings
+    /** hopwire http: a save created hopwire.yaml; later saves edit it, from what it then held */
+    created?: { before: TunnelSettings }
 }
 
 /** Whatever a command left running; `close` stops it. */
@@ -607,7 +627,9 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         }
         const cwd = io.cwd ?? process.cwd()
         const { file, shown } = configFile(cwd, values.config)
-        const config = await loadConfig(file, values.config !== undefined, shown)
+        const loaded = await loadConfig(file, values.config !== undefined, shown)
+        // The Settings tab restarted the tunnel: its settings stand in for those of the file
+        const config = io.view?.settings === undefined ? loaded : configWithSettings(loaded, io.view.settings)
         // Read before anything starts: a variable that is not set stops the start, like any other mistake in the file
         const webhookSecrets = new Map(
             config.services.map((service) => [
@@ -634,15 +656,45 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             // The edge is only contacted for p2p.relay, and then only through the relay
             relay: config.relay ? await relayAccess('p2p.relay', store) : undefined,
             bootstrap: config.share ? parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP) : undefined,
-            agent: agent ?? config.agent ?? undefined,
+            agent: io.view?.settings?.agent ?? agent ?? config.agent ?? undefined,
             signal: io.signal,
         })
         // After the lines of the start, so the mode stays the first line of every tunnel
         update.print(io.print)
-        return Object.assign(running, { webhookSecrets })
+        // What the file holds, for a save: only keys that differ from it are written
+        let inFile = settingsOfConfig(loaded, undefined)
+        const settings: SettingsAccess = {
+            current: io.view?.settings ?? settingsOfConfig(loaded, agent),
+            file: { shown, exists: true },
+            save: async (next) => {
+                await saveToConfigFile(file, shown, inFile, next)
+                inFile = next
+                return `Saved to ${shown}.`
+            },
+        }
+        return Object.assign(running, { webhookSecrets, settings })
     }
 
     noMoreArguments(rest, 1, 'hopwire http <port>')
+    // The Settings tab restarted the tunnel: its settings stand in for those of the command line
+    const wanted = io.view?.settings
+    if (wanted !== undefined) {
+        const isPublic = wanted.services[0]?.public ?? false
+        Object.assign(values, {
+            share: wanted.share,
+            team: wanted.team,
+            relay: wanted.relay,
+            public: isPublic,
+            'no-ws-capture': !wanted.websocket,
+            agent: wanted.agent ? values.agent : undefined,
+            'no-agent': !wanted.agent,
+            subdomain: isPublic ? values.subdomain : undefined,
+        })
+        if (!wanted.share) {
+            // What only works with sharing goes with it; a later change that shares again reads the command line anew
+            Object.assign(values, { allow: undefined, 'allow-agents': undefined, 'share-logs': undefined })
+        }
+    }
     if (values.inspect !== undefined && values['no-inspect']) {
         throw new UsageError('--inspect and --no-inspect cannot be combined')
     }
@@ -719,7 +771,48 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     })
     // After the lines of the start, so the mode stays the first line of every tunnel
     update.print(io.print)
-    return Object.assign(running, { webhookSecrets })
+    const serviceName = values.name ?? 'default'
+    const target = configFile(io.cwd ?? process.cwd(), undefined)
+    const view = io.view ?? {}
+    const settings: SettingsAccess = {
+        current: {
+            share: values.share ?? false,
+            team: values.team ?? false,
+            relay: values.relay ?? false,
+            websocket: !(values['no-ws-capture'] ?? false),
+            agent: agentChoice(values) !== false,
+            services: [{ name: serviceName, public: values.public ?? false }],
+        },
+        file: { shown: target.shown, exists: view.created !== undefined },
+        save: async (next) => {
+            if (view.created !== undefined) {
+                await saveToConfigFile(target.file, target.shown, view.created.before, next)
+                view.created.before = next
+                return `Saved to ${target.shown}.`
+            }
+            // The edge of the account goes into a file with a public service, as hopwire init writes it
+            const isPublic = next.services[0]?.public ?? false
+            const account = isPublic ? await readAccount(store) : null
+            const edgeUrl = account === null ? null : await boundEdge(store)
+            await createConfigFile(
+                {
+                    file: target.file,
+                    shown: target.shown,
+                    serviceName,
+                    local: new URL(`http://127.0.0.1:${port}`),
+                    subdomain: values.subdomain ?? null,
+                    urls:
+                        account === null || edgeUrl === null
+                            ? null
+                            : { edgeUrl, controlPlaneUrl: account.controlPlaneUrl },
+                },
+                next
+            )
+            view.created = { before: next }
+            return `Created ${target.shown}; hopwire up starts this tunnel from now on.`
+        },
+    }
+    return Object.assign(running, { webhookSecrets, settings })
 }
 
 /** 30s, 30m, 2h, 1d as milliseconds. */

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import type { CapturedExchange } from '@hopwire/protocol'
 import type { Running } from './cli.js'
+import type { SettingsAccess } from './settings.js'
 import { openBrowser } from './browser.js'
-import { main } from './main.js'
+import { main, type Restart } from './main.js'
 import { formatExchange } from './output.js'
 import { promptHidden, promptLine } from './prompt.js'
 import { copyToClipboard, replayThroughInspector, shortcutTarget, startShortcuts } from './shortcuts.js'
@@ -49,6 +50,8 @@ const quiet = (): void => spinner?.stop()
 const fullScreen = keys && color && process.stdout.isTTY === true
 const facts = fullScreen ? new Facts() : null
 let app: App | null = null
+/** The Settings tab is starting the tunnel again */
+let restarting = false
 let held: Array<{ error: boolean; line: string }> | null = fullScreen ? [] : null
 /** What was written to standard error while the view ran, with its time: shown again after it is gone */
 const problems: Array<{ at: number; line: string }> = []
@@ -102,12 +105,22 @@ const hop = (): void => {
  * Opens the full-screen view for a tunnel that runs: the terminal goes into raw mode and the alternate screen, and
  * both are given back when the process exits, however it does.
  */
-function openView(info: NonNullable<ReturnType<typeof tunnelInfo>>, known: Facts, running: Running): App {
+function openView(
+    info: NonNullable<ReturnType<typeof tunnelInfo>>,
+    known: Facts,
+    running: Running,
+    restart: Restart
+): App {
     let rowWidth = 100
     const rows = new TerminalScreen({ look, width: () => rowWidth, version: readVersion(), shortcuts: false })
-    if ((running.kind === 'http' || running.kind === 'up') && running.webhookSecrets !== undefined) {
-        rows.checkSignatures(running.webhookSecrets)
+    const settingsOf = (tunnel: Running): SettingsAccess | null =>
+        tunnel.kind === 'http' || tunnel.kind === 'up' ? (tunnel.settings ?? null) : null
+    const signatures = (tunnel: Running): void => {
+        if ((tunnel.kind === 'http' || tunnel.kind === 'up') && tunnel.webhookSecrets !== undefined) {
+            rows.checkSignatures(tunnel.webhookSecrets)
+        }
     }
+    signatures(running)
     const dataDir = argv.findIndex((arg) => arg === '--data-dir' || arg.startsWith('--data-dir='))
     const dataDirValue =
         dataDir < 0
@@ -142,7 +155,20 @@ function openView(info: NonNullable<ReturnType<typeof tunnelInfo>>, known: Facts
                 return response.json()
             },
             interrupt: () => process.kill(process.pid, 'SIGINT'),
+            applySettings: async (settings) => {
+                restarting = true
+                known.reset()
+                try {
+                    const { running: now, problem } = await restart(settings)
+                    signatures(now)
+                    return { info: tunnelInfo(now) ?? info, access: settingsOf(now), problem }
+                } finally {
+                    known.start()
+                    restarting = false
+                }
+            },
         },
+        settings: settingsOf(running),
     })
     known.start()
     held = null
@@ -190,7 +216,12 @@ await main({
     env: process.env,
     print: (line) => {
         if (app !== null) {
-            app.line(line)
+            // The lines of a tunnel that is starting again are its facts, as at the first start
+            if (restarting && facts !== null) {
+                facts.line(line)
+            } else {
+                app.line(line)
+            }
             return
         }
         if (held !== null && facts !== null && screen !== null) {
@@ -207,6 +238,11 @@ await main({
     error: (line) => {
         quiet()
         if (app !== null) {
+            if (restarting && facts !== null) {
+                // A notice of the start, as at the first one; a start that failed reports itself to the view
+                facts.note(line)
+                return
+            }
             problems.push({ at: Date.now(), line })
             app.problem(line)
             return
@@ -270,11 +306,11 @@ await main({
                   }
               }
             : undefined,
-    started: (running) => {
+    started: (running, restart) => {
         quiet()
         const info = fullScreen && facts !== null ? tunnelInfo(running) : null
         if (info !== null && facts !== null) {
-            app = openView(info, facts, running)
+            app = openView(info, facts, running, restart)
             return
         }
         release()
