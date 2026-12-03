@@ -26,11 +26,11 @@
         "hypercore": "^11.40.5",
         "hyperdht": "^6.37.0",
         "hyperswarm": "^4.17.2",
-        "ws": "^8.23.0",
+        "ws": "^8.23.1",
         "yaml": "^2.9.1"
     },
     "devDependencies": {
-        "@types/node": "^24.0.0",
+        "@types/node": "^26.6.11",
         "@types/ws": "^8.18.2"
     }
 }
