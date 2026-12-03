@@ -85,6 +85,8 @@ function harness(
         extraArgs?: string
         /** The tunnel has a Settings tab with these settings */
         settings?: TunnelSettings
+        /** Whether Git ignores the file a save writes */
+        ignored?: boolean | null
         /** A restart with these settings fails with this sentence */
         refuses?: (settings: TunnelSettings) => string | null
     } = {}
@@ -116,6 +118,12 @@ function harness(
     }
     const access = (current: TunnelSettings): SettingsAccess => ({
         current,
+        facts: {
+            entries: current.services.map((_, index) => `http://127.0.0.1:${4041 + index}`),
+            inspector: 'http://127.0.0.1:4040',
+            customDomains: current.services.map((_, index) => (index === 0 ? ['api.example.test'] : [])),
+        },
+        ignored: () => Promise.resolve(options.ignored ?? null),
         file: { shown: 'hopwire.yaml', exists: false },
         save: (settings) => {
             state.saved.push(settings)
@@ -738,14 +746,27 @@ describe('the full-screen view', () => {
 })
 
 describe('the Settings tab', () => {
+    const service = {
+        name: 'default',
+        target: 'http://127.0.0.1:3000',
+        public: false,
+        subdomain: null,
+        basicAuth: null,
+        logs: [],
+    }
     const settings: TunnelSettings = {
         share: false,
         team: false,
         relay: false,
+        allow: [],
         websocket: true,
         agent: true,
-        services: [{ name: 'default', public: false }],
+        services: [service],
     }
+    const live: TunnelSettings = { ...settings, share: true, services: [{ ...service, public: true }] }
+    /** Presses down this many times */
+    const down = (count: number): string[] => Array.from({ length: count }, () => 'down')
+    const type = (text: string): string[] => [...text].map((character) => (character === ' ' ? 'space' : character))
 
     it('is there for a tunnel with settings only', () => {
         const without = harness()
@@ -753,31 +774,55 @@ describe('the Settings tab', () => {
         without.key('5')
         expect(without.app.state.tab).toBe('requests')
 
-        const view = harness({ settings, rows: 22 })
+        const view = harness({ settings, rows: 32 })
         expect(view.text()[1]).toBe('  1 Requests    2 Share    3 Tools    4 Status    5 Settings    ? Help')
-        view.key('5')
-        const lines = view.text().join('\n')
-        expect(lines).toContain('▌ Public URL            off   a public HTTPS address through the edge')
-        expect(lines).toContain('    Team only           -     needs sharing')
-        expect(lines).toContain('  Coding agents         on')
-        expect(lines).toContain('Changed in this run: nothing')
-        expect(lines).toContain('no hopwire.yaml here yet; saving creates it')
-        expect(view.text()[21]).toContain('enter change   s save to hopwire.yaml   q quit')
     })
 
-    it('says what a change does and asks for how long before anything happens', async () => {
-        const view = harness({ settings, rows: 22 })
+    it('shows every setting of the tunnel, and what is set by how it was started', () => {
+        const view = harness({ settings, rows: 32 })
 
-        view.key('5', 'down', 'enter')
+        view.key('5')
+        const lines = view.text().join('\n')
+        expect(lines).toContain('▌ Name                  default           the label in the log')
+        expect(lines).toContain('  Public URL            off               a public HTTPS address through the edge')
+        expect(lines).toContain('    Subdomain           fixed URL         needs the public URL')
+        expect(lines).toContain('    Basic Auth          -                 needs the public URL')
+        expect(lines).toContain('  Log files             none')
+        expect(lines).toContain('Forwards        http://127.0.0.1:4041 → http://127.0.0.1:3000')
+        expect(lines).toContain('Custom domains  api.example.test  (managed in your account, on the website)')
+        expect(lines).toContain('    Team only           -                 needs sharing')
+        expect(lines).toContain('    Allowed keys        -                 needs sharing')
+        expect(lines).toContain('  Coding agents         on')
+        expect(lines).toContain('Inspector       http://127.0.0.1:4040')
+        expect(lines).toContain('Changed in this run: nothing')
+        expect(lines).toContain('no hopwire.yaml here yet; saving creates it')
+        expect(view.text()[31]).toContain('enter change   s save to hopwire.yaml   q quit')
+    })
+
+    it('scrolls the rows in a small window so that the picked one stays in view', () => {
+        const view = harness({ settings, rows: 16 })
+
+        view.key('5')
+        expect(view.text().join('\n')).toContain('▌ Name')
+        expect(view.text().join('\n')).not.toContain('Coding agents')
+        view.key('end')
+        const lines = view.text().join('\n')
+        expect(lines).toContain('▌ Coding agents')
+        expect(lines).not.toContain('  Name  ')
+        expect(lines).toContain('Changed in this run: nothing')
+    })
+
+    it('says what a switch does and asks for how long before anything happens', async () => {
+        const view = harness({ settings, rows: 32 })
+
+        view.key('5', ...down(5), 'enter')
         const box = view.text().join('\n')
         expect(box).toContain('┌ Share with teammates')
-        expect(box).toContain('Teammates with your keys can call your service and read the')
-        expect(box).toContain('headers and bodies as captured')
+        expect(box).toContain('Teammates with your keys can call your service and read the traffic')
         expect(box).toContain('The tunnel restarts for it')
         expect(box).toContain('▸ Turn on for this run')
         expect(box).toContain('Turn on and create hopwire.yaml')
-        expect(view.text()[21]).toContain('enter choose   esc cancel')
-        expect(view.applied).toEqual([])
+        expect(view.text()[31]).toContain('enter choose   esc cancel')
 
         view.key('esc')
         expect(view.applied).toEqual([])
@@ -788,25 +833,115 @@ describe('the Settings tab', () => {
         expect(view.saved).toEqual([])
         const lines = view.text().join('\n')
         expect(lines).toContain('Share with teammates  on')
-        expect(lines).toContain('    Team only           off   only machines of your organisation (Team plan)')
+        expect(lines).toContain('    Team only           off               only machines of your organisation')
+        expect(lines).toContain('    Allowed keys        everyone')
         expect(lines).toContain('Changed in this run: Share with teammates on')
-        expect(view.text()[20]).toContain('› Share with teammates: on for this run.')
-        // The header follows the tunnel that runs now
+        expect(view.text()[30]).toContain('› Share with teammates: on for this run.')
         expect(view.text()[0]).toContain('0 teammates')
-        expect(view.text()[21]).toContain('u undo')
+        expect(view.text()[31]).toContain('u undo')
+    })
+
+    it('takes a typed name, and refuses one that is none without closing the box', async () => {
+        const view = harness({ settings, rows: 32 })
+
+        view.key('5', 'enter')
+        expect(view.text().join('\n')).toContain('▸ Name:       default▏')
+        // What is typed is text: q, digits and ? neither quit nor change the tab
+        view.key(...Array.from({ length: 7 }, () => 'backspace'), ...type('q2 ?'))
+        expect(view.interrupts).toBe(0)
+        expect(view.app.state.tab).toBe('settings')
+        expect(view.text().join('\n')).toContain('▸ Name:       q2 ?▏')
+
+        view.key(...Array.from({ length: 4 }, () => 'backspace'), 'enter', 'enter')
+        expect(view.text().join('\n')).toContain('A service name is 1 to 255 bytes without control characters.')
+        expect(view.applied).toEqual([])
+
+        view.key(...type('my api'), 'enter', 'enter')
+        await view.settle()
+        expect(view.applied).toEqual([{ ...settings, services: [{ ...service, name: 'my api' }] }])
+        expect(view.text().join('\n')).toContain('Name                  my api')
+        expect(view.text().join('\n')).toContain('Changed in this run: Name')
+        expect(view.text()[30]).toContain('› Name: my api for this run.')
+    })
+
+    it('sets Basic Auth without ever showing the password, and says where a saved one would stand', async () => {
+        const view = harness({ settings: live, rows: 36, ignored: false })
+
+        view.key('5', ...down(3), 'enter')
+        await view.settle()
+        let box = view.text().join('\n')
+        expect(box).toContain('┌ Basic Auth')
+        expect(box).toContain('It protects the public URL only')
+        expect(box).toContain('as text, and Git does not')
+        expect(box).toContain('▸ User:')
+        expect(box).toContain('Turn on for this run')
+        expect(box).not.toContain('Turn off')
+
+        // A choice without a password does not go through
+        view.key(...type('ada'), 'enter', 'enter', 'enter')
+        expect(view.text().join('\n')).toContain('The password must not be empty.')
+        expect(view.applied).toEqual([])
+
+        view.key(...type('s3cret pass'), 'enter', 'enter')
+        await view.settle()
+        expect(view.applied).toEqual([{ ...live, services: [{ ...live.services[0]!, basicAuth: 'ada:s3cret pass' }] }])
+        const all = view.text().join('\n')
+        expect(all).toContain('Basic Auth          on (user ada)')
+        expect(all).toContain('› Basic Auth: on (user ada) for this run.')
+        expect(all).not.toContain('s3cret')
+
+        // Typed, the password is dots; a set one can be changed or turned off
+        view.key('enter', 'down', ...type('new'))
+        box = view.text().join('\n')
+        expect(box).toContain('▸ Password:   •••▏')
+        expect(box).not.toContain('new▏')
+        expect(box).toContain('Change for this run')
+        view.key('down', 'down', 'down', 'enter')
+        await view.settle()
+        expect(view.applied.at(-1)?.services[0]?.basicAuth).toBeNull()
+        expect(view.text().join('\n')).toContain('› Basic Auth: off for this run.')
+        // Nowhere in what the view kept on record
+        view.key('4')
+        expect(view.text().join('\n')).not.toContain('s3cret')
+    })
+
+    it('adds and removes the entries of a list, and checks a key before it takes it', async () => {
+        const view = harness({ settings: live, rows: 36 })
+        const key = 'c'.repeat(64)
+
+        view.key('5', ...down(8), 'enter')
+        expect(view.text().join('\n')).toContain('┌ Allowed keys')
+        view.key(...type('nope'), 'enter', 'enter')
+        expect(view.text().join('\n')).toContain('A key is 64 hexadecimal characters')
+        view.key(...Array.from({ length: 4 }, () => 'backspace'), ...type(key), 'enter', 'enter')
+        await view.settle()
+        expect(view.applied.at(-1)?.allow).toEqual([key])
+        expect(view.text().join('\n')).toContain('Allowed keys        1 key')
+
+        view.key('enter')
+        expect(view.text().join('\n')).toContain('Remove cccccc')
+        view.key('down', 'down', 'down', 'enter')
+        await view.settle()
+        expect(view.applied.at(-1)?.allow).toEqual([])
+        expect(view.text().join('\n')).toContain('Allowed keys        everyone')
+
+        view.key(...Array.from({ length: 4 }, () => 'up'), 'enter', ...type('storage/logs/app.log'), 'enter', 'enter')
+        await view.settle()
+        expect(view.applied.at(-1)?.services[0]?.logs).toEqual([{ path: 'storage/logs/app.log', name: 'app' }])
+        expect(view.text().join('\n')).toContain('Log files             1 file')
     })
 
     it('saves a change when asked, and all of them with s', async () => {
-        const view = harness({ settings, rows: 22 })
+        const view = harness({ settings, rows: 32 })
 
-        view.key('5', 'down', 'down', 'down', 'down', 'enter', 'down', 'enter')
+        view.key('5', ...down(9), 'enter', 'down', 'enter')
         await view.settle()
         await view.settle()
 
         expect(view.applied).toEqual([{ ...settings, websocket: false }])
         expect(view.saved).toEqual([{ ...settings, websocket: false }])
         expect(view.text().join('\n')).toContain('file: hopwire.yaml')
-        expect(view.text()[20]).toContain('› Created hopwire.yaml')
+        expect(view.text()[30]).toContain('› Created hopwire.yaml')
 
         view.key('s')
         await view.settle()
@@ -816,47 +951,47 @@ describe('the Settings tab', () => {
     it('keeps the settings when the tunnel does not start with the new ones, and says why', async () => {
         const view = harness({
             settings,
-            rows: 22,
+            rows: 32,
             refuses: (next) =>
                 next.services[0]?.public ? '--public needs an account: run hopwire login first.' : null,
         })
 
-        view.key('5', 'enter', 'enter')
+        view.key('5', 'down', 'enter', 'enter')
         await view.settle()
 
         const lines = view.text().join('\n')
         expect(lines).toContain('▌ Public URL            off')
         expect(lines).toContain('Not changed: --public needs an account: run hopwire login first.')
         expect(lines).toContain('Changed in this run: nothing')
-        expect(view.text()[21]).not.toContain('u undo')
+        expect(view.text()[31]).not.toContain('u undo')
         expect(view.text()[1]).toContain('4 Status ●')
     })
 
     it('does not open a setting that needs another one, and undoes the last change', async () => {
-        const view = harness({ settings, rows: 22 })
+        const view = harness({ settings, rows: 32 })
 
-        view.key('5', 'down', 'down', 'enter')
+        view.key('5', ...down(6), 'enter')
         expect(view.app.state.settings?.box).toBeNull()
-        expect(view.text()[20]).toContain('Team only needs sharing.')
+        expect(view.text()[30]).toContain('Team only: needs sharing.')
         view.key('u')
-        expect(view.text()[20]).toContain('Nothing was changed in this run.')
+        expect(view.text()[30]).toContain('Nothing was changed in this run.')
 
-        view.key('down', 'down', 'down', 'enter', 'enter')
+        view.key('end', 'enter', 'enter')
         await view.settle()
         expect(view.text().join('\n')).toContain('Coding agents         off')
         view.key('u')
         await view.settle()
         expect(view.applied).toEqual([{ ...settings, agent: false }, settings])
         expect(view.text().join('\n')).toContain('Coding agents         on')
-        expect(view.text()[20]).toContain('› The last change is undone.')
+        expect(view.text()[30]).toContain('› The last change is undone.')
     })
 
-    it('opens the box with a click on a row and takes a click on a choice', async () => {
-        const view = harness({ settings, rows: 22 })
+    it('opens the box with a click on a row and takes clicks on a field and on a choice', async () => {
+        const view = harness({ settings, rows: 32 })
 
         view.key('5')
         view.click('WebSocket messages')
-        expect(view.app.state.settings?.box).toEqual({ id: 'websocket', choice: 0 })
+        expect(view.app.state.settings?.box).toMatchObject({ id: 'websocket', focus: 0 })
         view.click('Cancel')
         expect(view.app.state.settings?.box).toBeNull()
         expect(view.applied).toEqual([])
@@ -864,24 +999,33 @@ describe('the Settings tab', () => {
         view.click('Turn off for this run')
         await view.settle()
         expect(view.applied).toEqual([{ ...settings, websocket: false }])
+
+        view.click('Name  ')
+        view.key('down')
+        view.click('Name:')
+        expect(view.app.state.settings?.box?.focus).toBe(0)
     })
 
-    it('has a row for the public URL of every service of hopwire up', () => {
+    it('has the rows of every service of hopwire up under its name', () => {
         const view = harness({
-            rows: 24,
+            rows: 44,
             settings: {
                 ...settings,
                 services: [
-                    { name: 'api', public: true },
-                    { name: 'web', public: false },
+                    { ...service, name: 'api', public: true, subdomain: 'ada-api', basicAuth: 'ada:secret' },
+                    { ...service, name: 'web' },
                 ],
             },
         })
 
         view.key('5')
         const lines = view.text().join('\n')
-        expect(lines).toContain('Public URL of api     on')
-        expect(lines).toContain('Public URL of web     off')
+        expect(lines).toContain(' Service api')
+        expect(lines).toContain(' Service web')
+        expect(lines).toContain('    Subdomain           ada-api')
+        expect(lines).toContain('    Basic Auth          on (user ada)')
+        expect(lines).not.toContain('secret')
+        expect(lines).toContain('Forwards        http://127.0.0.1:4042 → http://127.0.0.1:3000')
     })
 })
 

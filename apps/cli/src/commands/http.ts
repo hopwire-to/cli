@@ -99,6 +99,8 @@ export interface RunningTunnel {
     peerKey: string | null
     /** The URL the edge serves the service under, null without --public */
     publicUrl: string | null
+    /** The custom hosts of the service as the edge named them; empty without any */
+    customDomains?: string[]
     /**
      * Settles when the tunnel can no longer do what it was started for: the edge gave the subdomain to another
      * tunnel or no longer accepts the token. Never settles without --public, and never rejects.
@@ -241,7 +243,7 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
         options.print(line)
     }
 
-    return { kind: 'http', url, inspectorUrl, agentSocket, logKey, peerKey, publicUrl, ended, close }
+    return { kind: 'http', url, inspectorUrl, agentSocket, logKey, peerKey, publicUrl, customDomains, ended, close }
 }
 
 /** One line for a change of the connection to the edge, or for a daily limit of the plan that was reached. */

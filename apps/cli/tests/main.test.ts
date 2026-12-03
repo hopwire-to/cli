@@ -235,22 +235,36 @@ describe('the process entry point', { timeout: 30_000 }, () => {
         if (restart === undefined) {
             return
         }
-        const before = { share: false, team: false, relay: false, websocket: true, agent: false }
-        const services = [{ name: 'default', public: false }]
+        const before = { share: false, team: false, relay: false, allow: [], websocket: true, agent: false }
+        const service = {
+            name: 'default',
+            target: 'http://127.0.0.1:3000',
+            public: false,
+            subdomain: null,
+            basicAuth: null,
+            logs: [],
+        }
+        const services = [service]
 
         const changed = await restart({ ...before, websocket: false, services })
         expect(changed.problem).toBeNull()
         expect(changed.running).not.toBe(first)
         expect(changed.running.kind === 'http' && changed.running.settings?.current.websocket).toBe(false)
 
+        // A new name is the name of the service of the tunnel that runs now
+        const renamed = await restart({ ...before, websocket: false, services: [{ ...service, name: 'my api' }] })
+        expect(renamed.problem).toBeNull()
+        expect(renamed.running.kind === 'http' && renamed.running.settings?.current.services[0]?.name).toBe('my api')
+        await restart({ ...before, websocket: false, services })
+
         // No account on this data directory: the public tunnel does not start, the tunnel runs on as it was
-        const refused = await restart({ ...before, websocket: false, services: [{ name: 'default', public: true }] })
+        const refused = await restart({ ...before, websocket: false, services: [{ ...service, public: true }] })
         expect(refused.problem).toContain('--public needs an account')
         expect(refused.running.kind === 'http' && refused.running.settings?.current).toMatchObject({
             websocket: false,
             services,
         })
-        expect(out.filter((line) => line.startsWith('Mode '))).toHaveLength(3)
+        expect(out.filter((line) => line.startsWith('Mode '))).toHaveLength(5)
         expect(err).toEqual([])
 
         // The process follows the tunnel that runs now

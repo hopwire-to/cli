@@ -14,7 +14,7 @@ import {
 import { bindEdge, boundEdge, isProfileName, readAccount, type AccountRef } from './account.js'
 import { startConnect, type RunningConnect } from './commands/connect.js'
 import { doctor } from './commands/doctor.js'
-import { init, type InitFlags } from './commands/init.js'
+import { gitIgnores, init, type InitFlags } from './commands/init.js'
 import { startHttpTunnel, type PublicOptions, type RunningTunnel } from './commands/http.js'
 import { login, logout, profiles, use } from './commands/login.js'
 import { startMcp, type RunningMcp } from './commands/mcp.js'
@@ -665,7 +665,13 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         let inFile = settingsOfConfig(loaded, undefined)
         const settings: SettingsAccess = {
             current: io.view?.settings ?? settingsOfConfig(loaded, agent),
+            facts: {
+                entries: running.services.map((service) => service.url),
+                inspector: new URL(running.inspectorUrl).origin,
+                customDomains: running.services.map((service) => service.customDomains),
+            },
             file: { shown, exists: true },
+            ignored: () => gitIgnores(file),
             save: async (next) => {
                 await saveToConfigFile(file, shown, inFile, next)
                 inFile = next
@@ -678,21 +684,28 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     noMoreArguments(rest, 1, 'hopwire http <port>')
     // The Settings tab restarted the tunnel: its settings stand in for those of the command line
     const wanted = io.view?.settings
-    if (wanted !== undefined) {
-        const isPublic = wanted.services[0]?.public ?? false
+    const wantedService = wanted?.services[0]
+    if (wanted !== undefined && wantedService !== undefined) {
+        const logPaths = wantedService.logs.map((log) => log.path)
         Object.assign(values, {
+            name: wantedService.name,
             share: wanted.share,
             team: wanted.team,
             relay: wanted.relay,
-            public: isPublic,
+            allow: wanted.share && !wanted.team && wanted.allow.length > 0 ? wanted.allow : undefined,
+            public: wantedService.public,
+            subdomain: wantedService.public ? (wantedService.subdomain ?? undefined) : undefined,
             'no-ws-capture': !wanted.websocket,
             agent: wanted.agent ? values.agent : undefined,
             'no-agent': !wanted.agent,
-            subdomain: isPublic ? values.subdomain : undefined,
+            log: logPaths.length > 0 ? logPaths : undefined,
         })
         if (!wanted.share) {
             // What only works with sharing goes with it; a later change that shares again reads the command line anew
-            Object.assign(values, { allow: undefined, 'allow-agents': undefined, 'share-logs': undefined })
+            Object.assign(values, { 'allow-agents': undefined, 'share-logs': undefined })
+        }
+        if (logPaths.length === 0) {
+            Object.assign(values, { 'share-logs': undefined, 'log-request-id': undefined })
         }
     }
     if (values.inspect !== undefined && values['no-inspect']) {
@@ -760,7 +773,13 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         relay: values.relay ? await relayAccess('--relay', store) : undefined,
         bootstrap: values.share ? parseBootstrap(io.env.HOPWIRE_DHT_BOOTSTRAP) : undefined,
         // Edge URL, token and account are only read for --public: private mode never looks at them
-        public: values.public ? update.watch(await parsePublic(values.subdomain, io.env, store)) : undefined,
+        public: values.public
+            ? update.watch({
+                  ...(await parsePublic(values.subdomain, io.env, store)),
+                  // Basic Auth has no flag: it comes from the Settings tab, for this run
+                  ...(wantedService?.basicAuth != null ? { basicAuth: wantedService.basicAuth } : {}),
+              })
+            : undefined,
         agent: agentChoice(values),
         captureWebSocket: !(values['no-ws-capture'] ?? false),
         logs,
@@ -779,11 +798,28 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
             share: values.share ?? false,
             team: values.team ?? false,
             relay: values.relay ?? false,
+            allow,
             websocket: !(values['no-ws-capture'] ?? false),
             agent: agentChoice(values) !== false,
-            services: [{ name: serviceName, public: values.public ?? false }],
+            services: [
+                {
+                    name: serviceName,
+                    target: `http://127.0.0.1:${port}`,
+                    public: values.public ?? false,
+                    // What the Settings tab holds is kept while the public URL is off
+                    subdomain: values.subdomain ?? wantedService?.subdomain ?? null,
+                    basicAuth: wantedService?.basicAuth ?? null,
+                    logs: (values.log ?? []).map((given, index) => ({ path: given, name: logs[index]?.name ?? given })),
+                },
+            ],
+        },
+        facts: {
+            entries: [running.url],
+            inspector: running.inspectorUrl === null ? null : new URL(running.inspectorUrl).origin,
+            customDomains: [running.customDomains ?? []],
         },
         file: { shown: target.shown, exists: view.created !== undefined },
+        ignored: () => gitIgnores(target.file),
         save: async (next) => {
             if (view.created !== undefined) {
                 await saveToConfigFile(target.file, target.shown, view.created.before, next)
@@ -798,9 +834,6 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
                 {
                     file: target.file,
                     shown: target.shown,
-                    serviceName,
-                    local: new URL(`http://127.0.0.1:${port}`),
-                    subdomain: values.subdomain ?? null,
                     urls:
                         account === null || edgeUrl === null
                             ? null

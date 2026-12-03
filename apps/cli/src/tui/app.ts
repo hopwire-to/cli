@@ -19,8 +19,27 @@ import {
     type Tab,
     type Ui,
 } from './state.js'
-import { settingValue, unavailable, withSetting, type SettingsAccess, type TunnelSettings } from '../settings.js'
-import { changeChoices, settingName, settingRows, settingsLines } from './settings.js'
+import {
+    invalidAuth,
+    invalidValue,
+    isOn,
+    settingKind,
+    settingValue,
+    unavailable,
+    withSetting,
+    type SettingId,
+    type SettingsAccess,
+    type TunnelSettings,
+} from '../settings.js'
+import {
+    boxChoices,
+    boxFields,
+    settingName,
+    settingRows,
+    settingsLines,
+    shownValue,
+    type BoxChoice,
+} from './settings.js'
 import { helpContent, scrolled, shareItems, shareLines, statusContent, tools, toolsLines } from './tabs.js'
 
 /**
@@ -101,6 +120,7 @@ export class App {
                           atStart: options.settings.current,
                           history: [],
                           cursor: 0,
+                          top: 0,
                           problem: null,
                           box: null,
                       },
@@ -389,10 +409,15 @@ export class App {
                     this.settingsKey('enter')
                 }
                 break
+            case 'field':
+                if (state.settings?.box != null) {
+                    state.settings.box.focus = Number(value)
+                }
+                break
             case 'choice':
                 if (state.settings?.box != null) {
-                    state.settings.box.choice = Number(value)
-                    this.settingsKey('enter')
+                    state.settings.box.focus = state.settings.box.fields.length + Number(value)
+                    this.boxKey('enter')
                 }
                 break
             default:
@@ -440,12 +465,13 @@ export class App {
             this.menuKey(key)
             return
         }
-        if (key === 'q') {
-            this.quit()
+        // A box of the Settings tab takes every key: what is typed into it is text, not a key of the view
+        if (state.tab === 'settings' && state.settings?.box != null) {
+            this.boxKey(key)
             return
         }
-        if (state.tab === 'settings' && state.settings?.box != null) {
-            this.settingsKey(key)
+        if (key === 'q') {
+            this.quit()
             return
         }
         const tabs = tabsOf(state)
@@ -486,49 +512,32 @@ export class App {
         }
     }
 
-    /** Keys of the Settings tab and of its change box. */
+    /** Keys of the Settings tab while no box is open. */
     private settingsKey(key: string): void {
         const view = this.state.settings
         if (view === null) {
             return
         }
         const settings = view.access.current
-        const rows = settingRows(settings)
-        if (view.box !== null) {
-            const { box } = view
-            const on = !settingValue(settings, box.id)
-            const choices = changeChoices(view.access, on)
-            if (key === 'up') {
-                box.choice = Math.max(box.choice - 1, 0)
-            } else if (key === 'down') {
-                box.choice = Math.min(box.choice + 1, choices.length - 1)
-            } else if (key === 'esc' || key === 'q') {
-                view.box = null
-            } else if (key === 'enter') {
-                view.box = null
-                if (box.choice < 2) {
-                    this.change(
-                        withSetting(settings, box.id, on),
-                        box.choice === 1,
-                        `${settingName(settings, box.id)}: ${on ? 'on' : 'off'}`
-                    )
-                }
-            }
-            return
-        }
+        const rows = settingRows(view.access)
         const row = rows[view.cursor]
         if (key === 'up') {
             view.cursor = Math.max(view.cursor - 1, 0)
         } else if (key === 'down') {
             view.cursor = Math.min(view.cursor + 1, rows.length - 1)
+        } else if (key === 'pageup' || key === 'home') {
+            view.cursor = key === 'home' ? 0 : Math.max(view.cursor - 5, 0)
+        } else if (key === 'pagedown' || key === 'end') {
+            view.cursor = key === 'end' ? rows.length - 1 : Math.min(view.cursor + 5, rows.length - 1)
         } else if ((key === 'enter' || key === 'space') && row !== undefined) {
-            const reason = settingValue(settings, row.id) ? null : unavailable(settings, row.id)
+            // What is on can always be turned off; what needs something else says so
+            const reason = isOn(settings, row.id) ? null : unavailable(settings, row.id)
             if (this.state.restarting) {
                 this.flash('The tunnel is restarting; one change at a time.', true, false)
             } else if (reason !== null) {
-                this.flash(`${row.label.trim()} ${reason}.`, true, false)
+                this.flash(`${row.label.trim()}: ${reason}.`, true, false)
             } else {
-                view.box = { id: row.id, choice: 0 }
+                this.openBox(row.id)
             }
         } else if (key === 's') {
             this.save()
@@ -540,6 +549,131 @@ export class App {
                 this.change(before, false, 'The last change is undone', false, false)
             }
         }
+    }
+
+    private openBox(id: SettingId): void {
+        const view = this.state.settings
+        if (view === null) {
+            return
+        }
+        const box = {
+            id,
+            fields: boxFields(view.access.current, id),
+            focus: 0,
+            problem: null,
+            note: null as string | null,
+        }
+        view.box = box
+        if (settingKind(id) === 'auth') {
+            // A saved password stands in the file as text: whether Git would take the file along is said here
+            const { shown } = view.access.file
+            void view.access.ignored().then((ignored) => {
+                box.note =
+                    ignored === false
+                        ? `Saved, the password stands in ${shown} as text, and Git does not ignore ${shown} here: it would be committed with it.`
+                        : `Saved, the password stands in ${shown} as text${ignored === true ? '; Git ignores that file here' : ''}.`
+                this.invalidate()
+            })
+        }
+    }
+
+    /** Keys while a box of the Settings tab is open: typing into its fields, moving, choosing. */
+    private boxKey(key: string): void {
+        const view = this.state.settings
+        const box = view?.box
+        if (view == null || box == null) {
+            return
+        }
+        const choices = boxChoices(view.access, box.id)
+        const last = box.fields.length + choices.length - 1
+        const field = box.fields[box.focus]
+        if (key === 'esc') {
+            view.box = null
+        } else if (key === 'up' || key === 'shift-tab') {
+            box.focus = Math.max(box.focus - 1, 0)
+        } else if (key === 'down' || key === 'tab') {
+            box.focus = Math.min(box.focus + 1, last)
+        } else if (field !== undefined) {
+            // In a field: what is typed is its text, q and the digits included
+            if (key === 'enter') {
+                box.focus += 1
+            } else if (key === 'backspace') {
+                field.value = [...field.value].slice(0, -1).join('')
+                box.problem = null
+            } else if (key === 'space') {
+                field.value += ' '
+            } else if ([...key].length === 1) {
+                field.value += key
+                box.problem = null
+            }
+        } else if (key === 'enter') {
+            const choice = choices[box.focus - box.fields.length]
+            if (choice !== undefined) {
+                this.choose(choice)
+            }
+        } else if (key === 'q') {
+            view.box = null
+        }
+    }
+
+    /** Takes a choice of the box: checks what was typed, then changes the setting. */
+    private choose(choice: BoxChoice): void {
+        const view = this.state.settings
+        const box = view?.box
+        if (view == null || box == null) {
+            return
+        }
+        const { id } = box
+        const settings = view.access.current
+        if (choice.action === 'cancel') {
+            view.box = null
+            return
+        }
+        const kind = settingKind(id)
+        const typed = (box.fields[0]?.value ?? '').trim()
+        let next: TunnelSettings
+        if (kind === 'switch') {
+            next = withSetting(settings, id, !isOn(settings, id))
+        } else if (choice.action === 'off') {
+            next = withSetting(settings, id, null)
+        } else if (kind === 'list') {
+            const list = settingValue(settings, id)
+            const entries = Array.isArray(list) ? list : []
+            if (choice.action === 'remove') {
+                next = withSetting(
+                    settings,
+                    id,
+                    entries.filter((_, index) => index !== choice.remove)
+                )
+            } else {
+                box.problem = invalidValue(settings, id, typed)
+                if (box.problem !== null) {
+                    box.focus = 0
+                    return
+                }
+                next = withSetting(settings, id, [...entries, typed])
+            }
+        } else if (kind === 'auth') {
+            const user = typed
+            const password = box.fields[1]?.value ?? ''
+            box.problem = invalidAuth(user, password)
+            if (box.problem !== null) {
+                box.focus = user === '' ? 0 : 1
+                return
+            }
+            next = withSetting(settings, id, `${user}:${password}`)
+        } else {
+            box.problem = invalidValue(settings, id, typed)
+            if (box.problem !== null) {
+                box.focus = 0
+                return
+            }
+            next = withSetting(settings, id, typed)
+        }
+        const name = settingName(view.access, id)
+        view.box = null
+        // The line about it never holds a password: shownValue names the user only
+        this.change(next, choice.save, `${name}: ${shownValue(next, id)}`)
     }
 
     /** Restarts the tunnel with changed settings, and saves them when asked. */
