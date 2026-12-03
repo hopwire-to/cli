@@ -127,6 +127,9 @@
     --hw-cyan-text: #006e7a;
     /* Terminal and code blocks, form fields */
     --hw-well: #ffffff;
+    /* chart series 1 and 2 (admin Economics), validated for colour vision and contrast on the surface */
+    --hw-chart-1: #007a33;
+    --hw-chart-2: #0a5cff;
     --hw-focus: #0a5cff;
 
     /* Neutral tag */
@@ -162,6 +165,8 @@
     --hw-mark: #00ff66;
     --hw-cyan-text: #00f0ff;
     --hw-well: #0e131a;
+    --hw-chart-1: #00b84f;
+    --hw-chart-2: #5b93ff;
     --hw-focus: #ffffff;
 
     --hw-tag-bg: rgb(255 255 255 / 0.1);
@@ -201,6 +206,8 @@
     --color-mark: var(--hw-mark);
     --color-cyan-text: var(--hw-cyan-text);
     --color-well: var(--hw-well);
+    --color-chart-1: var(--hw-chart-1);
+    --color-chart-2: var(--hw-chart-2);
     --color-focus: var(--hw-focus);
 
     --color-tag-bg: var(--hw-tag-bg);
