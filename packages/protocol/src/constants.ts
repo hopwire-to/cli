@@ -77,6 +77,13 @@ export const EDGE_USAGE_PATH = '/_hopwire/usage'
 export const EDGE_CERTIFICATES_PATH = '/_hopwire/certificates'
 
 /**
+ * Path on the edge's own host (never on a tunnel or custom host) where the control plane's admin panel reads the
+ * node's own numbers (uptime, connected tunnels, responses of the last hour): GET with a stats token, see
+ * STATS_TOKEN_AUDIENCE. Counts only, no host, organisation or content.
+ */
+export const EDGE_STATS_PATH = '/_hopwire/stats'
+
+/**
  * On the answer to the connect request of a tunnel with a plan: today's usage of its organisation, JSON
  * (UsageSnapshot). Not sent for the dev token, which has no plan.
  */
@@ -117,6 +124,9 @@ export const USAGE_TOKEN_AUDIENCE = 'hopwire-edge-usage'
 
 /** Audience (`aud`) of a certificates token, signed with the same key; the edge takes it only at EDGE_CERTIFICATES_PATH. */
 export const CERTIFICATES_TOKEN_AUDIENCE = 'hopwire-edge-certs'
+
+/** Audience (`aud`) of a stats token, signed with the same key; the edge takes it only at EDGE_STATS_PATH. */
+export const STATS_TOKEN_AUDIENCE = 'hopwire-edge-stats'
 
 /** Most custom domains one connect token names in its `dom` claim (spec phase 14: 5 on Team). */
 export const CUSTOM_DOMAINS_PER_TOKEN = 5

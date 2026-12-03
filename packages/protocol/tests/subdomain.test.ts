@@ -5,6 +5,7 @@ import {
     CLOSE_CODE_TOKEN_EXPIRED,
     CERTIFICATES_TOKEN_AUDIENCE,
     EDGE_CERTIFICATES_PATH,
+    EDGE_STATS_PATH,
     EDGE_CONNECT_PATH,
     EDGE_RESPONSE_TIMEOUT_MS,
     FLOW_ACK_BYTES,
@@ -13,6 +14,7 @@ import {
     RANDOM_SUBDOMAIN_BYTES,
     RECONNECT_BACKOFF_MS,
     RESERVED_SUBDOMAINS,
+    STATS_TOKEN_AUDIENCE,
     isReservableSubdomain,
     isSubdomain,
     randomSubdomain,
@@ -74,6 +76,8 @@ describe('edge constants', () => {
         expect(EDGE_CONNECT_PATH).toBe('/_hopwire/connect')
         expect(EDGE_CERTIFICATES_PATH).toBe('/_hopwire/certificates')
         expect(CERTIFICATES_TOKEN_AUDIENCE).toBe('hopwire-edge-certs')
+        expect(EDGE_STATS_PATH).toBe('/_hopwire/stats')
+        expect(STATS_TOKEN_AUDIENCE).toBe('hopwire-edge-stats')
         expect(CLOSE_CODE_REPLACED).toBe(4000)
         expect(CLOSE_CODE_TOKEN_EXPIRED).toBe(4001)
     })
