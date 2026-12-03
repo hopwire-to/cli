@@ -19,6 +19,29 @@ The short version:
 - Captured traffic is not redacted. The log holds headers, bodies and WebSocket messages as they arrived, credentials included.
 - Hopwire reads no file of your service unless you name it with `--log`. Its entries stay on your machine unless you also pass `--share-logs`, and they never reach the edge or the control plane.
 
+## The edge at a glance
+
+The edge is our server in Helsinki, Finland. It carries public URLs and the relay. Which of your traffic it sees depends on how you run the tunnel:
+
+| You run | The edge sees | The edge stores | The edge logs |
+|---|---|---|---|
+| Private mode: `--share`, `hopwire connect`, `hopwire watch`, `--team` | Nothing. The edge is never contacted | Nothing | Nothing |
+| `--team --relay`, only when no direct connection comes about | IP addresses of both machines, your organisation, public keys and topics, byte counts and timing. Never content: the bytes are end-to-end encrypted between the two CLIs | Relayed bytes per organisation and UTC day, kept for 8 days | Organisation id, a random id per relayed connection, byte counts and close codes |
+| Public mode: `--public` | Every request and response in full, in transit: TLS ends at the edge so it can route the request to your CLI | No paths, headers, bodies or WebSocket messages. While the tunnel is connected: the subdomain, token expiry, plan limits and, with Basic Auth, a hash of the credentials. Per organisation: requests, bytes and in-flight time per UTC day, kept for 8 days | Subdomain, a random id per request, status, duration, error codes |
+| Public mode with a custom domain | As public mode | In addition: the domain's Let's Encrypt certificate and its private key, until you remove the domain or it fails its DNS checks | In addition: the domain name, for certificate events |
+
+The edge is never sent the files you follow with `--log`, your traffic log or its key, your API token or your password. It runs no analytics, and nginx in front of it writes no access log: the lines above are all it logs.
+
+Details: [Through the relay](#through-the-relay---relay), [What the edge sees](#what-the-edge-sees), [What the edge stores](#what-the-edge-stores), [What the edge logs](#what-the-edge-logs), [Custom domains](./public-mode.md#custom-domains).
+
+The edge's code is not published. You can verify most of these promises without it:
+
+- Private mode never contacts the edge, and the CLI that makes that promise is open source.
+- With `--relay` the end-to-end encryption happens in the CLIs, so the edge cannot read the bytes it passes on.
+- The protocol the CLI speaks with the edge is published with the CLI, at [github.com/hopwire-to/cli](https://github.com/hopwire-to/cli).
+
+Public mode is where you rely on our word: the edge has to read a request to route it, and what it does with it is what this page describes.
+
 ## What is stored on your machine
 
 Everything lives in one data directory: `~/.hopwire`, or `$HOPWIRE_HOME`, or the path you pass with `--data-dir <path>`.
@@ -229,13 +252,16 @@ The edge then answers `401` to every request without the right credentials, befo
 - No log entries. Entries of the files you follow with `--log` are never sent to the edge. The one way they pass it is inside a connection of `--relay`, as end-to-end encrypted bytes it cannot read.
 - With the open socket of your CLI: the subdomain, the time it connected, the expiry of its token and, with Basic Auth, the hash of the credentials. With an account also the organisation id, its plan and limits, the time of the last public request (for the idle limit of Free) and what the tunnel has left of today's limits. This goes away with the connection.
 - One timer per tunnel for the moment the token expires.
+- For each [custom domain](./public-mode.md#custom-domains): its Let's Encrypt certificate and private key on the edge's disk, the Let's Encrypt client's own files for it, and its name in the list of hosts the edge serves. They are deleted when you remove the domain or it fails its DNS checks.
 - Per organisation, with an account: the numbers of each UTC day (requests, bytes and in-flight time) and which subdomains of the organisation have a tunnel online. The numbers of a day are kept for 8 days, today included, then deleted. No paths, headers or bodies are part of them. Direct private mode never reaches the edge, so it is never counted. With `--relay`, the bytes the relay passed on are counted per organisation and UTC day, as one more number, and kept the same way.
 
 ### What the edge logs
 
-One JSON line per event, with these fields and nothing else: `event`, `subdomain`, `reqId` (a random id per request), `status`, `durationMs`, `error` (a code such as `tunnel_offline`), `closeCode` and `meter` (the name of a daily limit that was reached: `requests`, `bytes` or `inflight`).
+One JSON line per event, with these fields and nothing else: `event`, `subdomain`, `reqId` (a random id per request), `status`, `durationMs`, `error` (a code such as `tunnel_offline`), `closeCode` and `meter` (the name of a daily limit that was reached: `requests`, `bytes` or `inflight`). For the certificate of a custom domain also `host`, the domain name, which Let's Encrypt publishes anyway.
 
-Events: `object_started`, `cli_connected`, `cli_replaced`, `cli_token_expired`, `cli_token_renewed`, `token_renew_refused`, `cli_disconnected`, `cli_idle_closed`, `connect_refused`, `tunnel_refused`, `limit_reached`, `ledger_unavailable`, `request`, `frame_refused`, `ws_closed`, `usage_answered`, `usage_refused`.
+Events: `edge_started`, `edge_stopping`, `edge_error`, `cli_connected`, `cli_replaced`, `cli_token_expired`, `cli_token_renewed`, `token_renew_refused`, `cli_disconnected`, `cli_idle_closed`, `connect_refused`, `limit_reached`, `ledger_unavailable`, `request`, `frame_refused`, `ws_closed`, `usage_answered`, `usage_refused`.
+
+For custom domains: `certificate_started`, `certificate_issued`, `certificate_failed`, `certificate_busy`, `certificate_dropped`, `certificate_drop_failed`, `certificates_refused`, `certificates_failed`, `certificates_hosts_map_failed`.
 
 For the relay of `--relay` the lines carry `org` (the organisation id), `pipe` (a random id per relayed connection) and `bytes` next to the fields above. Events: `relay_listen`, `relay_paired`, `relay_closed`, `relay_dial_closed`, `relay_refused`, `relay_limit`.
 
