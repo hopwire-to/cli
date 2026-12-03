@@ -205,6 +205,13 @@ A connect token lasts 5 minutes and is renewed while the tunnel runs. When the c
 
 No account, no servers of ours, end-to-end encrypted between you and the teammates you choose. That also means there is no relay by default: both machines have to reach each other directly. On the Team plan you can opt in to one with `--team --relay` on both sides: direct P2P is still tried first, and only a connection that cannot be made directly goes through the edge of your account, end-to-end encrypted. See [Private mode](./private-mode.md#through-the-relay-of-the-edge---relay).
 
+### When sharing starts
+
+| Message | Cause | Fix |
+|---|---|---|
+| `Network      no DHT node answered from this network (UDP blocked?), so teammates will not find this machine over P2P. On the Team plan restart with --team --relay; without it, use public mode (--public). hopwire doctor --network says more` | No DHT node answered while the tunnel announced its keys: the network drops the UDP the DHT uses, as some corporate firewalls do. The tunnel runs, but `hopwire connect` and `hopwire watch` on other machines say that no peer was found. With `--team` the line says `restart with --relay`; `hopwire up` names `p2p.team: true and p2p.relay: true` in `hopwire.yaml` and `public: true` instead of the flags. | On the Team plan stop the tunnel and start it again with `--team --relay` (`p2p.team` and `p2p.relay` in `hopwire.yaml`); your teammates add the same. Without the Team plan, share the service with `--public` instead, or move to another network. |
+| `Network      no DHT node answered from this network (UDP blocked?), so teammates will not find this machine over P2P; they reach it through the relay` | The same, with `--relay` on: teammates come in through the relay of the edge. | None. |
+
 ### `hopwire connect`
 
 | Message | Cause | Fix |

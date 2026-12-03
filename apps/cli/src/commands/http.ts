@@ -7,6 +7,7 @@ import {
     MODE_LOCAL,
     MODE_P2P,
     MODE_P2P_TEAM,
+    dhtUnreachableLine,
     relayLine,
     MODE_PUBLIC,
     MODE_PUBLIC_P2P,
@@ -192,6 +193,9 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
     if (peerKey !== null) {
         options.print(`Peer key     ${peerKey}`)
         options.print(shareNotice(access))
+        if (serving.dhtReached === false) {
+            options.print(dhtUnreachableLine({ team: serving.team !== null, relay: serving.relay !== null }))
+        }
         if (serving.relay !== null) {
             options.print(relayLine(serving.relay.edgeUrl, serving.relay.problem))
         }

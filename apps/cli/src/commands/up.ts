@@ -10,6 +10,7 @@ import {
     MODE_LOCAL,
     MODE_P2P,
     MODE_P2P_TEAM,
+    dhtUnreachableLine,
     relayLine,
     MODE_PUBLIC,
     MODE_PUBLIC_P2P,
@@ -201,6 +202,11 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
     if (serving.peerKey !== null) {
         options.print(`Peer key     ${serving.peerKey}`)
         options.print(shareNotice(access, 'p2p.allow in hopwire.yaml'))
+        if (serving.dhtReached === false) {
+            options.print(
+                dhtUnreachableLine({ team: serving.team !== null, relay: serving.relay !== null, yaml: true })
+            )
+        }
         if (serving.relay !== null) {
             options.print(relayLine(serving.relay.edgeUrl, serving.relay.problem))
         }

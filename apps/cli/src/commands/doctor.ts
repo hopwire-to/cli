@@ -186,7 +186,7 @@ export function networkLines(probe: NetworkProbe): [string, string] {
 
 function natLine({ nat }: NetworkProbe): string {
     if (nat === 'unreachable') {
-        return `the DHT could not be reached within 15 seconds; direct P2P with teammates (--share, connect, watch) will not work from this network. ${RELAY_INSTEAD}. A tunnel on this machine alone does not need the DHT`
+        return `no DHT node answered from this network within 15 seconds (UDP blocked?); direct P2P with teammates (--share, connect, watch) will not work from this network. ${RELAY_INSTEAD}. A tunnel on this machine alone does not need the DHT`
     }
     if (nat === 'open') {
         return 'direct P2P works: this machine can be reached from outside without hole punching'

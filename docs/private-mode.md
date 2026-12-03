@@ -512,7 +512,7 @@ The sharer says at start that teammates can come in through the relay:
 Relay        on: teammates without a direct connection reach this machine through the edge at wss://edge.hwr.sh; the edge sees addresses, your organisation, keys and byte counts, never content
 ```
 
-If the edge cannot be reached yet, the line reads `Relay        not connected yet (<problem>); trying again, direct P2P works meanwhile`. When the first teammate comes in through the relay, the sharer prints the `Mode         private, relayed (...)` line once. Its next-steps guide shows the commands with `--team --relay`.
+A sharer on a network that drops the DHT's UDP says so at start (`Network      no DHT node answered from this network (UDP blocked?), so teammates will not find this machine over P2P...`) and names `--team --relay`; that is the network `--relay` is for. If the edge cannot be reached yet, the line reads `Relay        not connected yet (<problem>); trying again, direct P2P works meanwhile`. When the first teammate comes in through the relay, the sharer prints the `Mode         private, relayed (...)` line once. Its next-steps guide shows the commands with `--team --relay`.
 
 How it works:
 

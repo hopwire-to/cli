@@ -1,3 +1,4 @@
+import dgram from 'node:dgram'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -144,6 +145,21 @@ describe('hopwire doctor', { timeout: 60_000 }, () => {
             )
             expect(lines.join('\n')).toContain('The network check joined the DHT for a moment')
         })
+    })
+
+    it('says the DHT cannot be reached when no node answers, though HyperDHT counts itself bootstrapped', async () => {
+        // A port nobody answers on stands for a network that drops the DHT's UDP
+        const silent = dgram.createSocket('udp4')
+        await new Promise<void>((resolve) => silent.bind(0, '127.0.0.1', resolve))
+        try {
+            await run(['doctor', '--network'], io({ HOPWIRE_DHT_BOOTSTRAP: `127.0.0.1:${silent.address().port}` }))
+        } finally {
+            silent.close()
+        }
+
+        expect(line('Network')).toContain('no DHT node answered from this network within 15 seconds')
+        expect(line('Network')).toContain('On the Team plan both sides add --team --relay')
+        expect(line('Same network')).toBe('Same network not tested: the DHT could not be reached')
     })
 
     it('says without --network that the same-network test was not run', async () => {

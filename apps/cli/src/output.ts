@@ -32,6 +32,24 @@ export function relayLine(edgeUrl: URL, problem: string | null): string {
         : `Relay        not connected yet (${problem}); trying again, direct P2P works meanwhile`
 }
 
+/**
+ * The line of a sharer whose announcement no DHT node answered: the network drops the DHT's UDP, so teammates will not
+ * find this machine over P2P. What to do depends on what it already runs with.
+ */
+export function dhtUnreachableLine(options: { team: boolean; relay: boolean; yaml?: boolean }): string {
+    const found =
+        'Network      no DHT node answered from this network (UDP blocked?), so teammates will not find this machine over P2P'
+    if (options.relay) {
+        return `${found}; they reach it through the relay`
+    }
+    if (options.yaml === true) {
+        const set = options.team ? 'p2p.relay: true' : 'p2p.team: true and p2p.relay: true'
+        return `${found}. On the Team plan set ${set} in hopwire.yaml; without it, make the service public (public: true). hopwire doctor --network says more`
+    }
+    const restart = options.team ? 'restart with --relay' : 'restart with --team --relay'
+    return `${found}. On the Team plan ${restart}; without it, use public mode (--public). hopwire doctor --network says more`
+}
+
 /** The line of watch or connect when the connection came through the relay. */
 export function relayedLine(edgeUrl: URL): string {
     return `Relay        through the edge at ${edgeUrl.origin}: no direct connection came about; the edge sees addresses, your organisation, keys and byte counts, never content`

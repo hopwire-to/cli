@@ -140,6 +140,11 @@ export interface Sharing {
     peerKey: string
     /** With --relay: why its first listen socket could not be opened, null when it is open (or without --relay) */
     relayProblem: string | null
+    /**
+     * Whether any DHT node answered while the keys were announced. False on a network that drops the DHT's UDP:
+     * the announcement then reached nobody and teammates cannot find this machine except through the relay
+     */
+    dhtReached: boolean
     close(): Promise<void>
 }
 
@@ -438,7 +443,15 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
         throw error
     }
 
-    return { peerKey: identity.publicKey.toString('hex'), relayProblem, close }
+    return { peerKey: identity.publicKey.toString('hex'), relayProblem, dhtReached: dhtAnswered(dht), close }
+}
+
+/**
+ * Whether any DHT node ever answered this node. HyperDHT considers itself bootstrapped and its server listening even
+ * when no node answered (a network that drops UDP), so this is the one sign that the DHT was reached.
+ */
+export function dhtAnswered(dht: HyperDHT): boolean {
+    return dht.stats.requests.responses > 0
 }
 
 /** What the watchdog of a stream is told about it. */
@@ -581,7 +594,8 @@ export async function probeNetwork(options: P2pNetwork): Promise<NetworkProbe> {
         options.signal?.addEventListener('abort', stop, { once: true })
     })
     try {
-        if (!(await Promise.race([within(dht.fullyBootstrapped(), PROBE_TIMEOUT_MS), aborted]))) {
+        // Bootstrapped is not reached: HyperDHT also counts itself bootstrapped when no node ever answered (UDP dropped)
+        if (!(await Promise.race([within(dht.fullyBootstrapped(), PROBE_TIMEOUT_MS), aborted])) || !dhtAnswered(dht)) {
             return { nat: 'unreachable', sameNetwork: 'unknown' }
         }
         const nat: NatKind = !dht.firewalled ? 'open' : dht.randomized ? 'randomized' : 'consistent'

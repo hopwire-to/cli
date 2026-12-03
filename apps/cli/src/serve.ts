@@ -182,6 +182,8 @@ export interface Serving {
     team: { organisation: string; keys: number } | null
     /** With --relay: the edge it goes through, and why its listen socket is not open yet (null when it is) */
     relay: { edgeUrl: URL; problem: string | null } | null
+    /** With sharing: whether a DHT node answered when the keys were announced; null without sharing */
+    dhtReached: boolean | null
     /**
      * Settles when the tunnel can no longer do what it was started for: the edge gave the subdomain of a public
      * service to another tunnel or no longer accepts the token, or the control plane no longer names the keys of
@@ -328,6 +330,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
         let peerKey: string | null = null
         let team: Serving['team'] = null
         let relay: Serving['relay'] = null
+        let dhtReached: boolean | null = null
         if (options.share) {
             proceed()
             const identity = await loadOrCreateIdentity(options.dataDir)
@@ -369,6 +372,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
             })
             supervisor.add('p2p', () => sharing.close())
             peerKey = sharing.peerKey
+            dhtReached = sharing.dhtReached
             if (options.relay !== undefined) {
                 relay = { edgeUrl: options.relay.edgeUrl, problem: sharing.relayProblem }
             }
@@ -496,6 +500,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
             peerKey,
             team,
             relay,
+            dhtReached,
             ended: endings.length > 0 ? Promise.race(endings) : new Promise<HopwireError>(() => {}),
             close: supervisor.close,
         }

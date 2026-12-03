@@ -161,6 +161,8 @@ The `Mode` line is one of:
 | both | `Mode         public and private P2P (public URL through the edge, plus direct P2P with the teammates you choose)` |
 | `--public --share --team` | `Mode         public and private P2P (public URL through the edge, plus direct P2P with your team only)` |
 
+When no DHT node answers while the keys are announced (a network that drops UDP), a line follows that teammates will not find this machine over P2P: `Network      no DHT node answered from this network (UDP blocked?), so teammates will not find this machine over P2P. On the Team plan restart with --team --relay; without it, use public mode (--public). hopwire doctor --network says more` (with `--team`: `restart with --relay`; with `--relay`: `; they reach it through the relay`). See [Troubleshooting](./troubleshooting.md#when-sharing-starts).
+
 With `--relay` a `Relay` line follows: `Relay        on: teammates without a direct connection reach this machine through the edge at <edge>; the edge sees addresses, your organisation, keys and byte counts, never content`, or `Relay        not connected yet (<problem>); trying again, direct P2P works meanwhile`. When the first teammate comes in through the relay, the tunnel prints once:
 
 ```text
@@ -1006,7 +1008,7 @@ With `--network` the `Network` line is one of:
 | `direct P2P works: ...` | This machine can be reached from outside as it is. |
 | `direct P2P with teammates on other networks should work: ...` | The network keeps one outside port per connection, so hole punching has something to aim at. |
 | `direct P2P will often fail from here: ...` | The network picks a new outside port for every destination (a symmetric NAT). A teammate on a network that keeps its port can still connect; two networks of this kind cannot connect directly. On the Team plan both sides add `--team --relay` to go through the relay of the edge; without it, public mode works. |
-| `the DHT could not be reached within 15 seconds; ...` | No answer from the DHT, for example behind a firewall that blocks UDP. Direct P2P with teammates will not work from this network. On the Team plan both sides add `--team --relay` to go through the relay of the edge; without it, public mode works. |
+| `no DHT node answered from this network within 15 seconds (UDP blocked?); ...` | No answer from the DHT, for example behind a firewall that blocks UDP. Direct P2P with teammates will not work from this network. On the Team plan both sides add `--team --relay` to go through the relay of the edge; without it, public mode works. |
 
 the `Same network` line one of:
 

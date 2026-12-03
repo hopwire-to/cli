@@ -1,3 +1,4 @@
+import dgram from 'node:dgram'
 import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -427,11 +428,35 @@ describe('hopwire command line', () => {
                 running.push(watching)
                 expect(watching).toMatchObject({ kind: 'watch', logKey: a.logKey, peerKey: keyOfB })
                 expect(lines).toContain(`b: ${MODE_P2P}`)
+                // The testnet answered: no warning about the DHT
+                expect(lines.join('\n')).not.toContain('no DHT node answered')
             } finally {
                 for (const instance of running.reverse()) {
                     await instance?.close()
                 }
             }
+        })
+
+        it('says so when no DHT node answers the announcement, and names the relay and public mode', async () => {
+            // A port nobody listens on stands for a network that drops the DHT's UDP
+            const silent = dgram.createSocket('udp4')
+            await new Promise<void>((resolve) => silent.bind(0, '127.0.0.1', resolve))
+            const { port } = silent.address()
+            try {
+                const sharing = http(
+                    await run(['http', '3000', '--listen', '0', '--no-inspect', '--share'], {
+                        print: (line: string) => lines.push(line),
+                        env: { HOPWIRE_HOME: dir, HOPWIRE_DHT_BOOTSTRAP: `127.0.0.1:${port}` },
+                    })
+                )
+                await sharing.close()
+            } finally {
+                silent.close()
+            }
+
+            expect(lines).toContain(
+                'Network      no DHT node answered from this network (UDP blocked?), so teammates will not find this machine over P2P. On the Team plan restart with --team --relay; without it, use public mode (--public). hopwire doctor --network says more'
+            )
         })
 
         it('rejects a bootstrap list that is not host:port', async () => {

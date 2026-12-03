@@ -25,7 +25,7 @@ describe('doctor --network lines', () => {
             'On the Team plan both sides add --team --relay'
         )
         const [nat, same] = networkLines({ nat: 'unreachable', sameNetwork: 'unknown' })
-        expect(nat).toContain('the DHT could not be reached')
+        expect(nat).toContain('no DHT node answered from this network')
         expect(nat).toContain('--team --relay')
         expect(same).toBe('not tested: the DHT could not be reached')
     })

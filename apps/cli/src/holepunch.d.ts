@@ -100,6 +100,8 @@ declare module 'hyperdht' {
         readonly firewalled: boolean
         /** True when the network gave the node another outside port for every node it talked to. */
         readonly randomized: boolean
+        /** Counters of the node; `requests.responses` stays 0 while no DHT node ever answered */
+        readonly stats: { requests: { responses: number } }
         /** Resolves once the node joined the DHT and sampled how its network translates addresses. */
         fullyBootstrapped(): Promise<void>
         connect(

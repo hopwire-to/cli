@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CapturedExchange } from '@hopwire/protocol'
 import {
+    dhtUnreachableLine,
     formatExchange,
     formatLimitReached,
     formatMeteredUsage,
@@ -239,5 +240,21 @@ describe('next steps of a tunnel', () => {
         )
         expect(lines.join('\n')).toContain('Revoke its API token on the API tokens page, or remove the member')
         expect(lines.join('\n')).not.toContain('hopwire id')
+    })
+})
+
+describe('dhtUnreachableLine', () => {
+    it('names what to add to what the tunnel already runs with', () => {
+        expect(dhtUnreachableLine({ team: false, relay: false })).toContain(
+            'On the Team plan restart with --team --relay; without it, use public mode (--public)'
+        )
+        expect(dhtUnreachableLine({ team: true, relay: false })).toContain('On the Team plan restart with --relay;')
+        const relayed = dhtUnreachableLine({ team: true, relay: true })
+        expect(relayed).toMatch(/; they reach it through the relay$/)
+        expect(relayed).not.toContain('restart')
+        // hopwire up names the keys of hopwire.yaml instead of flags
+        expect(dhtUnreachableLine({ team: false, relay: false, yaml: true })).toContain(
+            'On the Team plan set p2p.team: true and p2p.relay: true in hopwire.yaml; without it, make the service public (public: true)'
+        )
     })
 })
