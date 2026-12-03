@@ -82,6 +82,12 @@ export interface State {
     stopping: boolean
     /** What the user has used, so a hint about it is not shown again */
     used: Set<string>
+    /** Ids of failed requests whose replay passed in this run: their rows are marked, and the recap counts them */
+    fixed: Set<string>
+    /** Providers whose first webhook of this run was announced */
+    providers: Set<string>
+    /** When the view opened, for the recap */
+    startedAt: number
     /** Options a command copied for a second terminal needs to reach this tunnel (--data-dir) */
     extraArgs: string
 }

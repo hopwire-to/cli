@@ -204,14 +204,15 @@ The first line says what runs: the entry point and where it leads, the public UR
 
 The last two lines show what came in and what just happened, and the keys of the view that is open.
 
-A request a webhook provider sent (Stripe, GitHub, GitLab, Shopify, Slack, Linear, Paddle, PayPal, Twilio, Svix) shows the provider and the event next to its path, read from its headers and body on your machine. With `--webhook-secret <provider>=<VARIABLE>` (or `services.<name>.webhooks` in `hopwire.yaml`), each webhook of that provider also shows whether its signature is valid (✓), wrong (✗) or could not be checked (?); the opened request says why. The secret is read from that environment variable, never from the command line, and stays on your machine. For GitLab, name either the webhook's signing token (`whsec_...`, GitLab 19.0 and later, checked against `webhook-signature`) or its secret token (compared with `X-Gitlab-Token`); a webhook that carries both is checked against the one you named. After a replay one line says what changed against the original: status, body and duration.
+A request a webhook provider sent (Stripe, GitHub, GitLab, Shopify, Slack, Linear, Paddle, PayPal, Twilio, Svix) shows the provider and the event next to its path, read from its headers and body on your machine. With `--webhook-secret <provider>=<VARIABLE>` (or `services.<name>.webhooks` in `hopwire.yaml`), each webhook of that provider also shows whether its signature is valid (✓), wrong (✗) or could not be checked (?); the opened request says why. The secret is read from that environment variable, never from the command line, and stays on your machine. For GitLab, name either the webhook's signing token (`whsec_...`, GitLab 19.0 and later, checked against `webhook-signature`) or its secret token (compared with `X-Gitlab-Token`); a webhook that carries both is checked against the one you named. After a replay one line says what changed against the original: status, body and duration. When a request that failed passes on replay, the line says `Fixed`, with the try it took, and the row of the failed request gets a ✓. The first webhook of a provider in a run is announced once (`First Stripe webhook of this run: invoice.paid`).
 
 Keys in the Requests tab:
 
 | Key | What it does |
 |-----|--------------|
 | ↑ and ↓ | Pick a request. While one is picked the list stands still, and the footer counts the requests that came in below. Page up, Page down and Home move further |
-| End or Esc | Follow the newest request again. Esc a second time clears the filter |
+| End, `g` or Esc | Follow the newest request again. Esc a second time clears the filter |
+| `n` | Picks the next failed request (status 400 and above), from the top again after the last one. In an opened request it opens the next failed one |
 | Enter | Opens the picked request (or the newest): Request and Response with all headers and the whole body, Messages for a WebSocket, Logs with `--log`. Tab moves between them, ↑ and ↓ scroll, Esc goes back to the same row. Values of `Authorization`, `Cookie` and similar headers are shortened. In a window of 140 columns or more the request opens beside the list |
 | Space | The actions for the request, in words: Replay, Fix until it passes, Copy as curl, Open in the inspector |
 | `r` | Replays the request, as the inspector's Replay button does |
@@ -223,7 +224,7 @@ Keys in the Requests tab:
 | `o` | Opens the inspector in your browser |
 | `c` | Copies the public URL (a tunnel with a public URL only) |
 | ← and → | The tab before and after |
-| `q` or Ctrl+C | Stops, as Ctrl+C always does. The terminal then shows one line about the run |
+| `q` or Ctrl+C | Stops, as Ctrl+C always does. The terminal then shows a few lines about the run: how many requests and how long it ran, the endpoint that was called most, the slowest request, and how many failed requests passed on replay |
 
 The Settings tab changes a running tunnel: the public URL (per service with `hopwire up`), sharing with teammates, Team only and Relay, the recording of WebSocket messages, and whether a coding agent on this machine can read the traffic. A setting that needs another one says so (`needs sharing`). Enter on a row opens a box that says what the change does, and for a change that opens the service, to whom; it then asks:
 

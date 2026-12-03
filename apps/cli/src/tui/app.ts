@@ -2,6 +2,7 @@ import type { CapturedExchange, LogEntriesPage, WsMessagesPage } from '@hopwire/
 import { curlCommand } from '../curl.js'
 import { printable } from '../output.js'
 import { formatDuration, paint } from '../terminal.js'
+import { recogniseWebhook } from '../webhook.js'
 import { FLASH_MS, headerLine, keysLine, rule, statusLine, tabBar } from './chrome.js'
 import { parseInput, type InputEvent } from './input.js'
 import { Traffic, type Facts, type TunnelInfo } from './model.js'
@@ -108,6 +109,9 @@ export class App {
             flash: null,
             stopping: false,
             used: new Set(),
+            fixed: new Set(),
+            providers: new Set(),
+            startedAt: options.ui.now(),
             extraArgs: options.extraArgs ?? '',
         }
     }
@@ -205,7 +209,25 @@ export class App {
             }
         }
         if (original !== null) {
-            this.flash(replayNote(original.exchange, exchange))
+            const failed = original.exchange.response.status >= 400
+            if (failed && exchange.response.status < 400 && !state.fixed.has(original.exchange.id)) {
+                // The moment the work was for: the failed request passes
+                state.fixed.add(original.exchange.id)
+                const tries = state.traffic.entries.filter(
+                    (entry) => entry.exchange.replayOf === original.exchange.id
+                ).length
+                this.flash(fixedNote(original.exchange, exchange, tries))
+            } else {
+                this.flash(replayNote(original.exchange, exchange))
+            }
+        } else if (exchange.source !== 'replay') {
+            const webhook = recogniseWebhook(exchange)
+            if (webhook !== null && !state.providers.has(webhook.provider)) {
+                state.providers.add(webhook.provider)
+                this.flash(
+                    `First ${providerName(webhook.provider)} webhook of this run${webhook.event === null ? '' : `: ${printable(webhook.event)}`}`
+                )
+            }
         }
         this.invalidate()
     }
@@ -237,13 +259,33 @@ export class App {
     /** What the terminal shows after the view is gone: what ran and what came in. */
     summary(): string[] {
         const { look } = this.ui
-        const { traffic, version } = this.state
+        const { traffic, version, fixed, startedAt } = this.state
+        const muted = (text: string): string => paint(look, text, look.palette.muted)
         const requests = traffic.requests === 1 ? '1 request' : `${traffic.requests} requests`
         const failed = traffic.failed > 0 ? `, ${traffic.failed} failed` : ''
-        return [
-            `${paint(look, '●', look.palette.muted)} ${paint(look, 'hopwire', null, true)} ${paint(look, version, look.palette.muted)}  stopped after ${requests}${failed}`,
-            paint(look, '  The traffic is kept: the same command shows it again in the inspector.', look.palette.muted),
+        const lines = [
+            `${paint(look, '●', look.palette.muted)} ${paint(look, 'hopwire', null, true)} ${muted(version)}  stopped after ${requests}${failed}${muted(` · ran ${formatRun(this.ui.now() - startedAt)}`)}`,
         ]
+        const recap = runRecap(traffic.entries.map((entry) => entry.exchange))
+        const fact = (label: string, text: string): void => {
+            lines.push(`  ${muted(label.padEnd(9))}${text}`)
+        }
+        if (recap.busiest !== null) {
+            fact('Busiest', `${printable(recap.busiest.name)} ${muted(`(${recap.busiest.count} requests)`)}`)
+        }
+        if (recap.slowest !== null) {
+            fact('Slowest', `${printable(recap.slowest.name)} ${muted(formatDuration(recap.slowest.durationMs))}`)
+        }
+        if (fixed.size > 0) {
+            fact(
+                'Fixed',
+                fixed.size === 1
+                    ? '1 failed request passed on replay'
+                    : `${fixed.size} failed requests passed on replay`
+            )
+        }
+        lines.push(muted('  The traffic is kept: the same command shows it again in the inspector.'))
+        return lines
     }
 
     /** Input of the terminal: keys and the mouse. */
@@ -637,6 +679,12 @@ export class App {
             case '/':
                 state.typing = true
                 break
+            case 'n':
+                this.nextFailed()
+                break
+            case 'g':
+                this.follow()
+                break
             case 'e':
                 state.failedOnly = !state.failedOnly
                 this.follow()
@@ -672,6 +720,9 @@ export class App {
                 turn(-1)
                 break
             case 'enter':
+                break
+            case 'n':
+                this.nextFailed()
                 break
             default: {
                 const step = scrollStep(key, this.bodyHeight - 4)
@@ -758,6 +809,22 @@ export class App {
         // From here on the list stands still
         state.top = window.top
         state.selected = shown[to]?.exchange.id ?? null
+    }
+
+    /** Picks the next failed request after the picked one, from the top again after the last; opens it in a request. */
+    private nextFailed(): void {
+        const { state } = this
+        const shown = listWindow(state, this.bodyHeight).shown
+        const at = shown.findIndex((entry) => entry.exchange.id === (state.detail?.id ?? state.selected))
+        const failed = (entry: (typeof shown)[number]): boolean => entry.exchange.response.status >= 400
+        const next = shown.find((entry, index) => index > at && failed(entry)) ?? shown.find(failed)
+        if (next === undefined) {
+            this.flash('No request has failed.', false, false)
+        } else if (state.detail !== null) {
+            this.open(next.exchange.id)
+        } else {
+            this.pick(next.exchange.id)
+        }
     }
 
     private pick(id: string): void {
@@ -927,6 +994,60 @@ function scrollStep(key: string, page: number): number {
             return Infinity
         default:
             return 0
+    }
+}
+
+/** The line for a failed request whose replay passed. */
+export function fixedNote(original: CapturedExchange, replay: CapturedExchange, tries: number): string {
+    return `Fixed: ${printable(original.request.method)} ${printable(original.request.path)} ${original.response.status} → ${replay.response.status}${
+        tries > 1 ? ` on try ${tries}` : ''
+    }`
+}
+
+/** A provider as its name is written. */
+function providerName(provider: string): string {
+    const names: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab', paypal: 'PayPal' }
+    return names[provider.toLowerCase()] ?? `${provider.slice(0, 1).toUpperCase()}${provider.slice(1)}`
+}
+
+/** How long a run took, in the largest unit that says it: 40 s, 12 min, 3 h 5 min. */
+export function formatRun(ms: number): string {
+    const seconds = Math.max(Math.round(ms / 1000), 0)
+    if (seconds < 60) {
+        return `${seconds} s`
+    }
+    const minutes = Math.floor(seconds / 60)
+    return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+/** What a run was mostly about: the endpoint that was called most, and the slowest request. Replays are left out. */
+export function runRecap(exchanges: readonly CapturedExchange[]): {
+    busiest: { name: string; count: number } | null
+    slowest: { name: string; durationMs: number } | null
+} {
+    const counts = new Map<string, number>()
+    let slowest: { name: string; durationMs: number } | null = null
+    for (const exchange of exchanges) {
+        if (exchange.source === 'replay') {
+            continue
+        }
+        // The endpoint is the path without its query
+        const name = `${exchange.request.method} ${exchange.request.path.split('?')[0] ?? ''}`
+        counts.set(name, (counts.get(name) ?? 0) + 1)
+        if (slowest === null || exchange.response.durationMs > slowest.durationMs) {
+            slowest = { name, durationMs: exchange.response.durationMs }
+        }
+    }
+    let busiest: { name: string; count: number } | null = null
+    for (const [name, count] of counts) {
+        if (busiest === null || count > busiest.count) {
+            busiest = { name, count }
+        }
+    }
+    // One endpoint called once is no finding
+    return {
+        busiest: busiest !== null && busiest.count > 1 ? busiest : null,
+        slowest: exchanges.length > 1 ? slowest : null,
     }
 }
 

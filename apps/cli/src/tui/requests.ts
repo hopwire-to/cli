@@ -46,11 +46,16 @@ export function listLines(state: State, ui: Ui, width: number, height: number): 
             continue
         }
         const text = ui.row(entry, width - 2)
+        // A failed request whose replay passed keeps its status and gets a mark: it is done with
+        const mark = state.fixed.has(entry.exchange.id) ? paint(look, '✓', look.palette.ok, true) : ' '
         lines.push({
             text:
                 index === picked
-                    ? onBackground(`${paint(look, '▌', look.palette.green)} ${fit(text, width - 2)}`, highlight(look))
-                    : `  ${text}`,
+                    ? onBackground(
+                          `${paint(look, '▌', look.palette.green)}${mark}${fit(text, width - 2)}`,
+                          highlight(look)
+                      )
+                    : ` ${mark}${text}`,
             hits: hitLine(`row:${entry.exchange.id}`, width),
         })
     }

@@ -218,8 +218,9 @@ export function keysOf(state: State): Array<[string, string, string]> {
                 ['space', 'actions', 'space'],
                 ['/', 'filter', '/'],
                 ['e', state.failedOnly ? 'show all' : 'failed only', 'e'],
+                ...(state.traffic.failed > 0 ? ([['n', 'next failed', 'n']] as Array<[string, string, string]>) : []),
                 ...(state.selected !== null || state.top !== null
-                    ? ([['end', 'follow newest', 'end']] as Array<[string, string, string]>)
+                    ? ([['g', 'newest', 'g']] as Array<[string, string, string]>)
                     : []),
                 quit,
             ]

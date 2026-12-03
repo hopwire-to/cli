@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { CapturedExchange } from '@hopwire/protocol'
-import { App, logLines, messageLines, replayNote, type AppActions } from '../src/tui/app.js'
+import {
+    App,
+    fixedNote,
+    formatRun,
+    logLines,
+    messageLines,
+    replayNote,
+    runRecap,
+    type AppActions,
+} from '../src/tui/app.js'
 import { Facts, tunnelInfo, type TunnelInfo } from '../src/tui/model.js'
 import { Screen, type ScreenOutput } from '../src/tui/screen.js'
 import { plain, width } from '../src/tui/text.js'
@@ -62,6 +71,8 @@ interface Harness {
     interrupts: number
     applied: TunnelSettings[]
     saved: TunnelSettings[]
+    /** Lets time pass for the view */
+    advance: (ms: number) => void
     out: ScreenOutput
     settle: () => Promise<void>
 }
@@ -99,6 +110,7 @@ function harness(
         opened: [] as string[],
         replayed: [] as string[],
         interrupts: 0,
+        clock: 1000,
         applied: [] as TunnelSettings[],
         saved: [] as TunnelSettings[],
     }
@@ -155,7 +167,7 @@ function harness(
                 return rows.row(entry.exchange, entry.label)
             },
             signature: () => null,
-            now: () => 1000,
+            now: () => state.clock,
         },
     })
     const text = (): string[] => {
@@ -197,6 +209,9 @@ function harness(
         get saved() {
             return state.saved
         },
+        advance: (ms: number) => {
+            state.clock += ms
+        },
         out,
         settle: () => new Promise((resolve) => setImmediate(resolve)),
     }
@@ -217,7 +232,9 @@ describe('the full-screen view', () => {
         expect(lines[1]).toBe('  1 Requests    2 Share    3 Tools    4 Status    ? Help')
         expect(lines[3]).toContain('POST    /hooks/日本語/🐇')
         expect(lines[14]).toContain('1 request · 1 failed')
-        expect(lines[15]).toContain('↑↓ select   enter open   space actions   / filter   e failed only   q quit')
+        expect(lines[15]).toContain(
+            '↑↓ select   enter open   space actions   / filter   e failed only   n next failed   q quit'
+        )
         for (const line of frame) {
             expect(width(line.text)).toBeLessThanOrEqual(100)
         }
@@ -247,7 +264,7 @@ describe('the full-screen view', () => {
 
         expect(rowsOf(view.text())).toEqual(before)
         expect(view.text()[14]).toContain('2 newer below, end follows them')
-        expect(view.text()[15]).toContain('end follow newest')
+        expect(view.text()[15]).toContain('g newest')
 
         view.key('end')
         expect(rowsOf(view.text()).at(-1)).toContain('/later/2')
@@ -403,13 +420,103 @@ describe('the full-screen view', () => {
 
     it('says in one line what a replay changed', () => {
         const view = harness()
+        const original = exchange('/hooks', 200)
+        view.app.exchange(original, '')
+        view.app.exchange(
+            exchange('/hooks', 201, {
+                source: 'replay',
+                replayOf: original.id,
+                response: { ...original.response, status: 201, bodyBase64: 'eA==' },
+            }),
+            ''
+        )
+
+        expect(view.text()[14]).toContain('› Replay of POST /hooks: 200 → 201, body changed, 12 ms → 12 ms')
+        expect(view.text()[14]).toContain('1 request')
+        expect(replayNote(original, exchange('/hooks', 200))).toContain('same status 200')
+    })
+
+    it('says so when a failed request passes on replay, marks its row and counts the tries', () => {
+        const view = harness()
         const original = exchange('/hooks', 500)
         view.app.exchange(original, '')
+        view.app.exchange(exchange('/hooks', 500, { source: 'replay', replayOf: original.id }), '')
+        expect(view.text()[14]).toContain('› Replay of POST /hooks: same status 500')
+        expect(rowsOf(view.text())[0]?.startsWith('  ')).toBe(true)
+
         view.app.exchange(exchange('/hooks', 200, { source: 'replay', replayOf: original.id }), '')
 
-        expect(view.text()[14]).toContain('› Replay of POST /hooks: 500 → 200, same body, 12 ms → 12 ms')
-        expect(view.text()[14]).toContain('1 request · 1 failed')
-        expect(replayNote(original, exchange('/hooks', 500))).toContain('same status 500')
+        expect(view.text()[14]).toContain('› Fixed: POST /hooks 500 → 200 on try 2')
+        // The failed request keeps its status and gets the mark; its replays have none
+        expect(
+            view
+                .text()
+                .slice(3, 6)
+                .map((row) => row.slice(0, 2))
+        ).toEqual([' ✓', '  ', '  '])
+        // A later replay is a replay like any other
+        view.app.exchange(exchange('/hooks', 200, { source: 'replay', replayOf: original.id }), '')
+        expect(view.text()[14]).toContain('› Replay of POST /hooks: 500 → 200')
+        expect(fixedNote(original, exchange('/hooks', 204), 1)).toBe('Fixed: POST /hooks 500 → 204')
+    })
+
+    it('announces the first webhook of a provider once per run', () => {
+        const view = harness()
+        const stripe = (event: string): CapturedExchange =>
+            exchange('/hooks', 200, {
+                request: {
+                    method: 'POST',
+                    path: '/hooks',
+                    headers: [['Stripe-Signature', 't=1,v1=abc']],
+                    bodyBase64: Buffer.from(JSON.stringify({ type: event })).toString('base64'),
+                    bodyTruncated: false,
+                },
+            })
+
+        view.app.exchange(stripe('invoice.paid'), '')
+        expect(view.text()[14]).toContain('› First Stripe webhook of this run: invoice.paid')
+
+        view.advance(10_000)
+        view.app.exchange(stripe('invoice.created'), '')
+        expect(view.text()[14]).not.toContain('First Stripe')
+        // A replay of a webhook is no first webhook
+        const other = harness()
+        other.app.exchange({ ...stripe('invoice.paid'), source: 'replay' }, '')
+        expect(other.text()[14]).not.toContain('First')
+    })
+
+    it('jumps to the next failed request with n, around the end, and back to the newest with g', () => {
+        const view = harness()
+        for (const [path, status] of [
+            ['/a', 200],
+            ['/b', 500],
+            ['/c', 200],
+            ['/d', 404],
+            ['/e', 200],
+        ] as const) {
+            view.app.exchange(exchange(path, status), '')
+        }
+        const picked = (): string => rowsOf(view.text()).find((row) => row.startsWith('▌')) ?? ''
+
+        view.key('n')
+        expect(picked()).toContain('/b')
+        view.key('n')
+        expect(picked()).toContain('/d')
+        view.key('n')
+        expect(picked()).toContain('/b')
+
+        // In an opened request n opens the next failed one
+        view.key('enter', 'n')
+        expect(view.text()[3]).toContain('‹ POST /d')
+        view.key('esc', 'g')
+        expect(view.app.state.selected).toBeNull()
+        expect(view.app.state.top).toBeNull()
+
+        const calm = harness()
+        calm.app.exchange(exchange('/ok'), '')
+        calm.key('n')
+        expect(calm.text()[14]).toContain('No request has failed.')
+        expect(calm.text()[15]).not.toContain('next failed')
     })
 
     it('filters by text and by failure, and esc clears the filter', () => {
@@ -550,9 +657,38 @@ describe('the full-screen view', () => {
         expect(view.interrupts).toBe(1)
         expect(view.text()[14]).toContain('Stopping…')
         expect(view.app.summary().map(plain)).toEqual([
-            '● hopwire 1.2.3  stopped after 2 requests, 1 failed',
+            '● hopwire 1.2.3  stopped after 2 requests, 1 failed · ran 0 s',
+            '  Slowest  POST /a 12 ms',
             '  The traffic is kept: the same command shows it again in the inspector.',
         ])
+    })
+
+    it('sums up what the run was about: how long, the busiest endpoint, the slowest request, what was fixed', () => {
+        const view = harness()
+        const failed = exchange('/hooks?attempt=1', 500)
+        view.app.exchange(failed, '')
+        view.app.exchange(exchange('/hooks?attempt=2', 200), '')
+        view.app.exchange(
+            exchange('/report', 200, {
+                response: { status: 200, headers: [], bodyBase64: '', bodyTruncated: false, durationMs: 1400 },
+            }),
+            ''
+        )
+        view.app.exchange(exchange('/hooks', 200, { source: 'replay', replayOf: failed.id }), '')
+        view.advance(12 * 60_000 + 20_000)
+
+        expect(view.app.summary().map(plain)).toEqual([
+            '● hopwire 1.2.3  stopped after 3 requests, 1 failed · ran 12 min',
+            '  Busiest  POST /hooks (2 requests)',
+            '  Slowest  POST /report 1.4 s',
+            '  Fixed    1 failed request passed on replay',
+            '  The traffic is kept: the same command shows it again in the inspector.',
+        ])
+        expect(formatRun(40_400)).toBe('40 s')
+        expect(formatRun(3 * 3_600_000 + 5 * 60_000)).toBe('3 h 5 min')
+        // A run without requests has nothing to sum up but its length
+        expect(harness().app.summary()).toHaveLength(2)
+        expect(runRecap([exchange('/once')])).toEqual({ busiest: null, slowest: null })
     })
 
     it('draws a frame of the new size after a resize, down to a small window', () => {
