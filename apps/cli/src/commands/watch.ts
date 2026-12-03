@@ -12,6 +12,7 @@ import {
     MODE_P2P,
     MODE_P2P_RELAYED,
     MODE_P2P_TEAM,
+    TEAMMATE_NETWORK_HINT,
     exchangeSink,
     type ExchangeSink,
     formatLogNotice,
@@ -322,7 +323,7 @@ function joinError(
     }
     if (code === 'not_found') {
         return new HopwireError(
-            `Nobody is sharing the log ${shortKey(logKey)} right now; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml).`
+            `Nobody is sharing the log ${shortKey(logKey)} right now; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml). ${TEAMMATE_NETWORK_HINT}`
         )
     }
     return new HopwireError(

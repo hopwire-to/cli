@@ -303,7 +303,7 @@ Keys in messages are shortened to the first 8 and last 4 characters.
 | --- | --- |
 | `hopwire connect needs --port <port>, the loopback port that reaches the peer` | Add `--port`. |
 | `The peer key must be a public key: 64 hexadecimal characters, as hopwire prints them` | Check that the key was copied in full. |
-| `No peer with the key a3f9c2e1...abcd was found; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml).` | The key is not announced. Most often the tunnel is not running or runs without `--share`. |
+| `No peer with the key a3f9c2e1...abcd was found; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml). If it is, their network may block the DHT: ask your teammate to run hopwire doctor --network on the sharing machine. On the Team plan both sides then use --team --relay.` | The key is not announced. Most often the tunnel is not running or runs without `--share`. If it does run shared, the teammate's network may block the DHT; `hopwire doctor --network` on the sharing machine says so. |
 | `The peer a3f9c2e1...abcd was found but did not accept the connection; if your teammate uses --allow, it has to list this machine's key <your key>.` | Send your teammate the key from the message. A refusal by the allowlist cannot be told from a sharer that just stopped, so the message names both. |
 | `The peer runs several services; choose one with --service <name>.` | Add `--service`. |
 | `The peer has no service named "api"; ask your teammate for the name it was started with (--name, or the service name in hopwire.yaml).` | Fix the name. |
@@ -353,7 +353,7 @@ How it behaves:
 | Message | What to do |
 | --- | --- |
 | `The log key must be a public key: 64 hexadecimal characters, as hopwire prints them` | Check that the key was copied in full. |
-| `Nobody is sharing the log 5d1f0c7a...9d1f right now; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml).` | The tunnel is not running, or runs without `--share`. |
+| `Nobody is sharing the log 5d1f0c7a...9d1f right now; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml). If it is, their network may block the DHT: ask your teammate to run hopwire doctor --network on the sharing machine. On the Team plan both sides then use --team --relay.` | The tunnel is not running, or runs without `--share`, or the teammate's network blocks the DHT; `hopwire doctor --network` on the sharing machine says so. |
 | `The sharer of the log 5d1f0c7a...9d1f was found but no connection came about: either no direct connection was possible (on the Team plan --team --relay goes through the relay of the edge then), or it runs with --allow, which then has to list this machine's key <your key>, or it shares with --team: then run this command with --team.` | Send your teammate the key from the message, or add `--team` when the sharer uses it. If you are already on the allowlist, see [When hole punching fails](#when-hole-punching-fails). With `--team` the middle part reads `(on the Team plan --relay goes through the relay of the edge then, when the sharer uses it too), or it shares with another team than the one this machine is logged in to`. |
 | `Nobody shares the log 5d1f0c7a...9d1f on the DHT, and the relay did not connect either: <problem>.` | With `--relay`. Check the key and that your teammate's tunnel runs with `--share --team --relay`. |
 | `The sharer of the log 5d1f0c7a...9d1f was found but no direct connection came about, and the relay did not connect either: <problem>.` | With `--relay`. The problem says why. See [Through the relay of the edge](#through-the-relay-of-the-edge---relay). |
@@ -492,7 +492,7 @@ What to try:
 
 - Check the allowlist first. If your teammate uses `--allow`, make sure it lists the key printed in the message.
 - Change the network on one side: a phone hotspot, home instead of office, VPN off.
-- `hopwire doctor --network` on both sides says which network is the strict one, and whether the relay of your edge can be reached from it.
+- `hopwire doctor --network` on both sides says which network is the strict one, whether two machines on the same network can connect directly (its `Same network` line), and whether the relay of your edge can be reached from it.
 - On the Team plan, use `--team --relay` on both sides.
 - If one of you only needs the other's service to be reachable and not private, use public mode for that service.
 

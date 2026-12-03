@@ -135,9 +135,20 @@ describe('hopwire doctor', { timeout: 60_000 }, () => {
 
             await run(['doctor', '--network'], io({ HOPWIRE_DHT_BOOTSTRAP: bootstrap }))
 
-            expect(line('Network')).toMatch(/^Network {6}direct P2P (works|should work|will often fail)/)
+            expect(line('Network')).toMatch(
+                /^Network {6}direct P2P (works|with teammates on other networks should work|will often fail)/
+            )
+            // On the testnet the connection to this machine itself goes over 127.0.0.1 and comes about
+            expect(line('Same network')).toBe(
+                'Same network a teammate on this same network can connect directly: a connection to the outside address of this network comes back in'
+            )
             expect(lines.join('\n')).toContain('The network check joined the DHT for a moment')
         })
+    })
+
+    it('says without --network that the same-network test was not run', async () => {
+        await run(['doctor'], io())
+        expect(line('Same network')).toContain('not checked')
     })
 
     describe('custom domains', () => {

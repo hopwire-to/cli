@@ -614,7 +614,7 @@ A connection that fails later closes the client's connection and prints the reas
 
 | Message starts with | Meaning |
 | --- | --- |
-| `No peer with the key ... was found` | Wrong key, no network, or the teammate's tunnel is not running or not shared |
+| `No peer with the key ... was found` | Wrong key, no network, the teammate's tunnel is not running or not shared, or the teammate's network blocks the DHT (their `hopwire doctor --network` says so; on the Team plan both sides then use `--team --relay`) |
 | `The peer ... was found but did not accept the connection` | The teammate uses `--allow` and this machine's key is not on the list (the message prints the key to hand over), or shares with `--team`: then add `--team` |
 | `No member of <organisation> has registered the key ...` | With `--team`: the peer key is not one of your team's machines. Check the key, and that the teammate shares with `--team` from an account in the same organisation |
 | `The peer runs several services; choose one with --service <name>.` | The teammate runs `hopwire up` with more than one service |
@@ -695,7 +695,7 @@ Replay       off; start hopwire watch with --replay-target <url> to replay to a 
 
 | Message starts with | Meaning |
 | --- | --- |
-| `Nobody is sharing the log ... right now` | Wrong key, no network, or the teammate's tunnel is not running or not shared. |
+| `Nobody is sharing the log ... right now` | Wrong key, no network, the teammate's tunnel is not running or not shared, or the teammate's network blocks the DHT (their `hopwire doctor --network` says so; on the Team plan both sides then use `--team --relay`). |
 | `The sharer of the log ... was found but no connection came about` | No direct connection was possible (on the Team plan `--team --relay` goes through the relay of the edge then), or the sharer uses `--allow` and this machine's key is not on the list (the message prints the key to hand over), or the sharer uses `--team`: then add `--team` |
 | `Nobody shares the log ... on the DHT, and the relay did not connect either` | With `--relay`: no sharer on the DHT and none through the relay; the message says why |
 | `The sharer of the log ... was found but no direct connection came about, and the relay did not connect either` | With `--relay`: hole punching and the relay both failed; the message says why |
@@ -979,7 +979,7 @@ Without `--network` the command opens no network connection at all and changes n
 
 | Option | What it does |
 | --- | --- |
-| `--network` | Also test whether this network allows direct P2P connections, which is what `--share`, `hopwire connect` and `hopwire watch` need. For that the command joins the public HyperDHT for a few seconds; its nodes see your IP address, as they do with `--share`. It announces nothing. On a logged-in machine it also asks the edge of the account whether its relay (`--team --relay`) answers, with a listen request without a token: the edge sees the IP address of this machine, nothing else. Without a login it contacts no server of ours |
+| `--network` | Also test whether this network allows direct P2P connections, which is what `--share`, `hopwire connect` and `hopwire watch` need. For that the command joins the public HyperDHT for up to about half a minute; its nodes see your IP address, as they do with `--share`. To test whether a teammate on this same network can connect, it connects this machine to itself through the outside address of the network, under a throwaway key it announces for that and drops afterwards. On a logged-in machine it also asks the edge of the account whether its relay (`--team --relay`) answers, with a listen request without a token: the edge sees the IP address of this machine, nothing else. Without a login it contacts no server of ours |
 
 ### Output
 
@@ -993,6 +993,7 @@ Traffic log  present, mode 0700
 Account      logged in at https://hopwire.to, edge wss://edge.hwr.sh; config.json present, mode 0600
 Config       hopwire.yaml can be used: 2 services, 1 public, P2P sharing off
 Network      not checked. hopwire doctor --network tests whether this network allows direct P2P connections; for that it joins the public DHT, whose nodes see your IP address
+Same network not checked. hopwire doctor --network also tests whether two machines on this network can connect directly when the network keeps them apart locally
 Relay        not checked. hopwire doctor --network also tests whether the relay of your edge (--team --relay, Team plan) can be reached from here, when this machine is logged in
 ```
 
@@ -1003,9 +1004,17 @@ With `--network` the `Network` line is one of:
 | Line | What it means |
 | --- | --- |
 | `direct P2P works: ...` | This machine can be reached from outside as it is. |
-| `direct P2P should work: ...` | The network keeps one outside port per connection, so hole punching has something to aim at. |
-| `direct P2P will often fail from here: ...` | The network picks a new outside port for every destination (a symmetric NAT). A teammate on a network that keeps its port can still connect; two networks of this kind cannot connect directly. On the Team plan `--team --relay` goes through the relay of the edge then. Public mode works. |
-| `the DHT could not be reached within 15 seconds; ...` | No answer from the DHT, for example behind a firewall that blocks UDP. Direct P2P with teammates will not work from this network. On the Team plan `--team --relay` goes through the relay of the edge instead. |
+| `direct P2P with teammates on other networks should work: ...` | The network keeps one outside port per connection, so hole punching has something to aim at. |
+| `direct P2P will often fail from here: ...` | The network picks a new outside port for every destination (a symmetric NAT). A teammate on a network that keeps its port can still connect; two networks of this kind cannot connect directly. On the Team plan both sides add `--team --relay` to go through the relay of the edge; without it, public mode works. |
+| `the DHT could not be reached within 15 seconds; ...` | No answer from the DHT, for example behind a firewall that blocks UDP. Direct P2P with teammates will not work from this network. On the Team plan both sides add `--team --relay` to go through the relay of the edge; without it, public mode works. |
+
+the `Same network` line one of:
+
+| Line | What it means |
+| --- | --- |
+| `a teammate on this same network can connect directly: ...` | A connection from this machine to itself through the outside address of the network came about, so two machines on this network connect directly even when the network keeps them apart locally. |
+| `direct P2P with a teammate on this same network will fail unless the network lets the two machines reach each other locally; ...` | The connection to itself did not come about: this network does not send a connection to its own outside address back in. Two machines on it connect directly only over the local network, which guest and office Wi-Fi often block. If `hopwire connect` or `hopwire watch` with a teammate on the same network fails, on the Team plan both sides add `--team --relay`; without it, use public mode for the service. A teammate on another network is not affected. |
+| `not tested: ...` | The DHT could not be reached, or the test did not get as far as a hole punch; run the command again. |
 
 and the `Relay` line one of:
 

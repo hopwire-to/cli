@@ -16,7 +16,7 @@ import { errorCode } from '../errors.js'
 import { describeProxy, proxyFor } from '../outbound-proxy.js'
 import { printable } from '../output.js'
 import type { CustomDomainStatus } from '../control-plane-client.js'
-import type { BootstrapNode } from '../p2p.js'
+import type { BootstrapNode, NetworkProbe } from '../p2p.js'
 
 export interface DoctorOptions {
     dataDir: string
@@ -44,7 +44,8 @@ export interface DoctorOptions {
  *
  * Without --network it opens no connection at all. With --network it joins the DHT for a moment (the public one:
  * its nodes see the IP address of this machine, as with --share) and says whether this network lets two machines
- * connect directly, which is what private mode needs.
+ * connect directly, which is what private mode needs: with a teammate on another network (from the NAT of this one)
+ * and with one on this same network (by a connection from this machine to itself through the outside address).
  */
 export async function doctor(options: DoctorOptions): Promise<void> {
     const { print, dataDir } = options
@@ -61,7 +62,9 @@ export async function doctor(options: DoctorOptions): Promise<void> {
     print(`Account      ${await account(store)}`)
     print(`Config       ${await config(options.cwd)}`)
     print(`Proxy        ${proxy(options.env ?? process.env)}`)
-    print(`Network      ${options.network ? await network(options) : NOT_CHECKED}`)
+    const probe = options.network ? await network(options) : null
+    print(`Network      ${probe === null ? NOT_CHECKED : probe[0]}`)
+    print(`Same network ${probe === null ? SAME_NETWORK_NOT_CHECKED : probe[1]}`)
     const edge = options.network ? await relayEdge(store) : null
     print(`Relay        ${options.network ? await relay(edge) : RELAY_NOT_CHECKED}`)
     // Only with --network: the list comes from the control plane, and without it nothing leaves the machine
@@ -72,7 +75,7 @@ export async function doctor(options: DoctorOptions): Promise<void> {
     print('')
     print(
         options.network
-            ? `${edge === null && domains === null ? 'Nothing was sent to us. ' : ''}The network check joined the DHT for a moment; its nodes saw the IP address of this machine.${edge === null ? '' : ' It also asked the edge of your account whether its relay answers, without a token: the edge saw the IP address, nothing else.'}${domains === null ? '' : ' It asked the control plane of your account for its custom domains, with your API token.'}`
+            ? `${edge === null && domains === null ? 'Nothing was sent to us. ' : ''}The network check joined the DHT for a moment and connected this machine to itself under a throwaway key; DHT nodes saw the IP address of this machine.${edge === null ? '' : ' It also asked the edge of your account whether its relay answers, without a token: the edge saw the IP address, nothing else.'}${domains === null ? '' : ' It asked the control plane of your account for its custom domains, with your API token.'}`
             : 'Nothing was sent anywhere: this report was put together on this machine without a network connection.'
     )
     print(
@@ -101,6 +104,9 @@ function proxy(env: NodeJS.ProcessEnv): string {
 
 const RELAY_NOT_CHECKED =
     'not checked. hopwire doctor --network also tests whether the relay of your edge (--team --relay, Team plan) can be reached from here, when this machine is logged in'
+
+const SAME_NETWORK_NOT_CHECKED =
+    'not checked. hopwire doctor --network also tests whether two machines on this network can connect directly when the network keeps them apart locally'
 
 const NOT_CHECKED =
     'not checked. hopwire doctor --network tests whether this network allows direct P2P connections; for that it joins the public DHT, whose nodes see your IP address'
@@ -162,21 +168,45 @@ async function config(cwd: string): Promise<string> {
     }
 }
 
-/** What the DHT says about the network this machine is on. */
-async function network(options: DoctorOptions): Promise<string> {
+/** What the DHT says about the network this machine is on: the Network and the Same network line. */
+async function network(options: DoctorOptions): Promise<[string, string]> {
     // Loaded only for --network: the one module that creates a DHT node
     const { probeNetwork } = await import('../p2p.js')
-    const found = await probeNetwork({ bootstrap: options.bootstrap, signal: options.signal })
-    if (found === 'unreachable') {
-        return 'the DHT could not be reached within 15 seconds; direct P2P with teammates (--share, connect, watch) will not work from this network. On the Team plan --team --relay goes through the relay of the edge instead. A tunnel on this machine alone and public mode do not need the DHT'
+    return networkLines(await probeNetwork({ bootstrap: options.bootstrap, signal: options.signal }))
+}
+
+/** What to do when direct P2P does not come about: the relay on the Team plan, else public mode. */
+const RELAY_INSTEAD =
+    'On the Team plan both sides add --team --relay to go through the relay of the edge; without it, public mode works from here'
+
+/** The Network and the Same network line of the report for what `probeNetwork` found. */
+export function networkLines(probe: NetworkProbe): [string, string] {
+    return [natLine(probe), sameNetworkLine(probe)]
+}
+
+function natLine({ nat }: NetworkProbe): string {
+    if (nat === 'unreachable') {
+        return `the DHT could not be reached within 15 seconds; direct P2P with teammates (--share, connect, watch) will not work from this network. ${RELAY_INSTEAD}. A tunnel on this machine alone does not need the DHT`
     }
-    if (found === 'open') {
+    if (nat === 'open') {
         return 'direct P2P works: this machine can be reached from outside without hole punching'
     }
-    if (found === 'consistent') {
-        return 'direct P2P should work: this network keeps one outside port per connection, which is what hole punching needs'
+    if (nat === 'consistent') {
+        return 'direct P2P with teammates on other networks should work: this network keeps one outside port per connection, which is what hole punching needs'
     }
-    return 'direct P2P will often fail from here: this network picks a new outside port for every destination (a symmetric NAT). It still works when the teammate is on a network that keeps its port; two networks of this kind cannot connect directly. On the Team plan --team --relay goes through the relay of the edge then; public mode works from here'
+    return `direct P2P will often fail from here: this network picks a new outside port for every destination (a symmetric NAT). It still works when the teammate is on a network that keeps its port; two networks of this kind cannot connect directly. ${RELAY_INSTEAD}`
+}
+
+function sameNetworkLine({ nat, sameNetwork }: NetworkProbe): string {
+    if (sameNetwork === 'works') {
+        return 'a teammate on this same network can connect directly: a connection to the outside address of this network comes back in'
+    }
+    if (sameNetwork === 'fails') {
+        return `direct P2P with a teammate on this same network will fail unless the network lets the two machines reach each other locally; guest and office Wi-Fi often do not, and this network does not send a connection to its own outside address back in. ${RELAY_INSTEAD}`
+    }
+    return nat === 'unreachable'
+        ? 'not tested: the DHT could not be reached'
+        : 'not tested: the test connection to this machine itself did not get as far as a hole punch; run hopwire doctor --network again'
 }
 
 /** The edge whose relay is checked: the one the logged-in account is bound to; null when there is none. */

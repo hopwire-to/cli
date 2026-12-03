@@ -102,7 +102,11 @@ declare module 'hyperdht' {
         readonly randomized: boolean
         /** Resolves once the node joined the DHT and sampled how its network translates addresses. */
         fullyBootstrapped(): Promise<void>
-        connect(remotePublicKey: Buffer, options?: { keyPair?: KeyPair }): NoiseStream
+        connect(
+            remotePublicKey: Buffer,
+            /** `localConnection: false` skips the LAN shortcut: the connection goes through the outside addresses */
+            options?: { keyPair?: KeyPair; localConnection?: boolean }
+        ): NoiseStream
         createServer(options: ServerOptions, onConnection: (stream: NoiseStream) => void): Server
         destroy(options?: { force?: boolean }): Promise<void>
     }

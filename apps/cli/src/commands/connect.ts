@@ -2,7 +2,16 @@ import { once } from 'node:events'
 import net, { type AddressInfo } from 'node:net'
 import { HopwireError, listenError } from '../errors.js'
 import { loadOrCreateIdentity } from '../identity.js'
-import { MODE_P2P, MODE_P2P_RELAYED, MODE_P2P_TEAM, connectGuide, printable, relayedLine, shortKey } from '../output.js'
+import {
+    MODE_P2P,
+    MODE_P2P_RELAYED,
+    MODE_P2P_TEAM,
+    TEAMMATE_NETWORK_HINT,
+    connectGuide,
+    printable,
+    relayedLine,
+    shortKey,
+} from '../output.js'
 import type { BootstrapNode, PeerConnector, RelaySetup } from '../p2p.js'
 import type { RelayOption } from '../relay.js'
 import { Supervisor, unlessAborted } from '../supervisor.js'
@@ -303,7 +312,7 @@ function connectError(
             )
         case 'PEER_NOT_FOUND':
             return new HopwireError(
-                `No peer with the key ${peer} was found; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml).`
+                `No peer with the key ${peer} was found; check the key, your network connection and that your teammate's tunnel is running and shared (--share, or p2p.share in hopwire.yaml). ${TEAMMATE_NETWORK_HINT}`
             )
         case 'unknown_service':
             return new HopwireError(

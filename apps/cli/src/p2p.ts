@@ -541,42 +541,131 @@ export interface PeerConnector {
 /** How long `probeNetwork` waits for the DHT. */
 const PROBE_TIMEOUT_MS = 15_000
 
+/** How long `probeNetwork` waits for the connection to this machine itself; a failed hole punch takes about 11 seconds. */
+const SAME_NETWORK_TIMEOUT_MS = 20_000
+
+/** What the DHT says about the NAT of this network (see `probeNetwork`). */
+export type NatKind = 'open' | 'consistent' | 'randomized' | 'unreachable'
+
 /**
- * What the DHT says about the network of this machine, for `hopwire doctor --network`: `open` (reachable from
- * outside as it is), `consistent` (one outside port, so hole punching has something to aim at), `randomized` (a new
- * outside port for every destination, a symmetric NAT) or `unreachable` (no answer from the DHT in time). The node
- * announces nothing and is destroyed before this resolves.
+ * Whether two machines on this network reach each other through its outside address: `works`, `fails` (the hole punch
+ * to this machine itself failed: the network does not send traffic for its own outside address back inside), or
+ * `unknown` (the test did not get as far as a hole punch, for example because the DHT could not be reached).
  */
-export async function probeNetwork(options: P2pNetwork): Promise<'open' | 'consistent' | 'randomized' | 'unreachable'> {
+export type SameNetwork = 'works' | 'fails' | 'unknown'
+
+export interface NetworkProbe {
+    nat: NatKind
+    sameNetwork: SameNetwork
+}
+
+/**
+ * What the DHT says about the network of this machine, for `hopwire doctor --network`.
+ *
+ * `nat`: `open` (reachable from outside as it is), `consistent` (one outside port, so hole punching has something to
+ * aim at), `randomized` (a new outside port for every destination, a symmetric NAT) or `unreachable` (no answer from
+ * the DHT in time).
+ *
+ * `sameNetwork`: a second node on this machine connects to the first one with the LAN shortcut off, so the
+ * connection has to go out through the outside address of this network and come back in, as it does between two
+ * machines on one network that cannot reach each other locally (guest and office Wi-Fi often keep devices apart).
+ * The first node announces a throwaway key for that; both nodes are destroyed before this resolves.
+ */
+export async function probeNetwork(options: P2pNetwork): Promise<NetworkProbe> {
     options.signal?.throwIfAborted()
     const dht = new HyperDHT({ bootstrap: options.bootstrap })
-    let timer: NodeJS.Timeout | undefined
+    let client: HyperDHT | undefined
     let stop: (() => void) | undefined
+    const aborted = new Promise<never>((_, reject) => {
+        stop = () => reject(options.signal?.reason as Error)
+        options.signal?.addEventListener('abort', stop, { once: true })
+    })
     try {
-        const joined = await Promise.race([
-            dht.fullyBootstrapped().then(() => true),
-            new Promise<false>((resolve) => {
-                timer = setTimeout(() => resolve(false), PROBE_TIMEOUT_MS)
-            }),
-            new Promise<never>((_, reject) => {
-                stop = () => reject(options.signal?.reason as Error)
-                options.signal?.addEventListener('abort', stop, { once: true })
-            }),
-        ])
-        if (!joined) {
-            return 'unreachable'
+        if (!(await Promise.race([within(dht.fullyBootstrapped(), PROBE_TIMEOUT_MS), aborted]))) {
+            return { nat: 'unreachable', sameNetwork: 'unknown' }
         }
-        if (!dht.firewalled) {
-            return 'open'
-        }
-        return dht.randomized ? 'randomized' : 'consistent'
+        const nat: NatKind = !dht.firewalled ? 'open' : dht.randomized ? 'randomized' : 'consistent'
+        client = new HyperDHT({ bootstrap: options.bootstrap })
+        const sameNetwork = await Promise.race([connectToSelf(dht, client), aborted])
+        return { nat, sameNetwork }
     } finally {
-        clearTimeout(timer)
         if (stop !== undefined) {
             options.signal?.removeEventListener('abort', stop)
         }
-        await dht.destroy({ force: true }).catch(() => {})
+        await Promise.all([
+            dht.destroy({ force: true }).catch(() => {}),
+            client?.destroy({ force: true }).catch(() => {}),
+        ])
     }
+}
+
+/** Resolves true once `work` resolves, false when `ms` passed first or it rejected. */
+async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined
+    try {
+        return await Promise.race([
+            work.then(
+                () => true,
+                () => false
+            ),
+            new Promise<false>((resolve) => {
+                timer = setTimeout(() => resolve(false), ms)
+            }),
+        ])
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+/** HyperDHT errors that mean the hole punch itself did not come about, as opposed to a lookup that found nobody. */
+const HOLEPUNCH_FAILURES = new Set([
+    'HOLEPUNCH_ABORTED',
+    'HOLEPUNCH_PROBE_TIMEOUT',
+    'HOLEPUNCH_DOUBLE_RANDOMIZED_NATS',
+    'CANNOT_HOLEPUNCH',
+    'REMOTE_NOT_HOLEPUNCHING',
+    'REMOTE_NOT_HOLEPUNCHABLE',
+    'HANDSHAKE_UNFINISHED',
+    'PEER_CONNECTION_FAILED',
+])
+
+/** `server` listens on a throwaway key, `client` connects to it without the LAN shortcut. */
+async function connectToSelf(server: HyperDHT, client: HyperDHT): Promise<SameNetwork> {
+    const listener = server.createServer({}, (stream) => {
+        stream.on('error', () => {})
+        stream.end()
+    })
+    const keyPair = HyperDHT.keyPair()
+    let timer: NodeJS.Timeout | undefined
+    let stream: NoiseStream | undefined
+    try {
+        const ready = await within(
+            Promise.all([listener.listen(keyPair), client.fullyBootstrapped()]),
+            PROBE_TIMEOUT_MS
+        )
+        if (!ready) {
+            return 'unknown'
+        }
+        const connecting = client.connect(keyPair.publicKey, { localConnection: false })
+        stream = connecting
+        return await new Promise<SameNetwork>((resolve) => {
+            connecting.once('open', () => resolve('works'))
+            connecting.once('error', (error: unknown) => resolve(sameNetworkFailure(error)))
+            // A hole punch that neither opens nor fails in time did not come about
+            timer = setTimeout(() => resolve('fails'), SAME_NETWORK_TIMEOUT_MS)
+        })
+    } finally {
+        clearTimeout(timer)
+        stream?.on('error', () => {})
+        stream?.destroy()
+        await listener.close().catch(() => {})
+    }
+}
+
+/** What a failed connection to this machine itself says about the network. */
+export function sameNetworkFailure(error: unknown): SameNetwork {
+    const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+    return typeof code === 'string' && HOLEPUNCH_FAILURES.has(code) ? 'fails' : 'unknown'
 }
 
 /**

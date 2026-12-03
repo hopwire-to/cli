@@ -206,6 +206,13 @@ export function printable(text: string): string {
 }
 
 /** Start and end of a key, enough to recognise it in a sentence. */
+/**
+ * Appended when a teammate's key was not found on the DHT: the sharer's network may keep it off the DHT (UDP blocked),
+ * which only doctor on the sharing machine can tell, and the relay is the way then.
+ */
+export const TEAMMATE_NETWORK_HINT =
+    'If it is, their network may block the DHT: ask your teammate to run hopwire doctor --network on the sharing machine. On the Team plan both sides then use --team --relay.'
+
 export function shortKey(key: string): string {
     return `${key.slice(0, 8)}...${key.slice(-4)}`
 }

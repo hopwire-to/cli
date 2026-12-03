@@ -657,10 +657,17 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
         const connecting = connect(nobody)
         await expect(connecting).rejects.toBeInstanceOf(HopwireError)
         await expect(connecting).rejects.toThrow(/No peer with the key .* was found/)
+        // The sharer's network can keep its key off the DHT: the teammate is sent to doctor, and the relay is named
+        await expect(connecting).rejects.toThrow(
+            'ask your teammate to run hopwire doctor --network on the sharing machine. On the Team plan both sides then use --team --relay.'
+        )
 
         const watching = watch(nobody)
         await expect(watching).rejects.toBeInstanceOf(HopwireError)
         await expect(watching).rejects.toThrow(/Nobody is sharing the log/)
+        await expect(watching).rejects.toThrow(
+            'ask your teammate to run hopwire doctor --network on the sharing machine. On the Team plan both sides then use --team --relay.'
+        )
 
         expect(linesB).toEqual([])
     })
