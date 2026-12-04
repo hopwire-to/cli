@@ -73,7 +73,7 @@ export async function init(options: InitOptions): Promise<void> {
 
     const text = renderConfig(answers)
     // The parser of hopwire up decides; a refusal here is a fault of init and ends with its sentence
-    parseConfig(text, options.shown)
+    parseConfig(text, options.shown, null)
 
     try {
         // wx: a file that appeared while the questions were asked is not replaced

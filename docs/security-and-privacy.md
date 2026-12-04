@@ -120,7 +120,7 @@ The token is sent to the control plane it was stored with and to nothing else: `
 
 ### hopwire.yaml
 
-`services.<name>.auth.basic` holds `user:password` in clear text. Keep a `hopwire.yaml` with credentials out of version control. The credentials are never printed, and an error about the field does not repeat its value.
+`services.<name>.auth.basic` holds `user:password`. The password can be a reference to an environment variable (`user:${HOPWIRE_BASIC_AUTH_API}`), read when the file is loaded, so it never stands in the file; `hopwire init` and the Settings tab write that form. A password written as text stands in the file in clear text: keep such a `hopwire.yaml` out of version control. The credentials are never printed, and an error about the field does not repeat its value.
 
 ## What leaves your machine
 

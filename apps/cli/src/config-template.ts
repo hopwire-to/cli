@@ -1,4 +1,5 @@
 import { HOPWIRE_YAML_VERSION, INSPECTOR_DEFAULT_PORT } from '@hopwire/protocol'
+import { basicAuthVariable } from './config.js'
 import { DOCS_URL } from './output.js'
 
 /**
@@ -6,8 +7,8 @@ import { DOCS_URL } from './output.js'
  * field as a comment with its default and one line about it, in the order of hopwire.example.yaml. Rendered as text so
  * the comments stay; `hopwire init` checks it with parseConfig before it writes it.
  *
- * auth.basic is only ever written as a commented placeholder (open 46 of the spec: where a password should come from
- * is not decided), and nothing of the account but the two URLs goes into the file.
+ * auth.basic is only ever written as a commented placeholder whose password is a reference to an environment variable
+ * (open 46), and nothing of the account but the two URLs goes into the file.
  */
 
 export interface TemplateService {
@@ -175,9 +176,10 @@ export function renderConfig(answers: TemplateAnswers): string {
         }
         lines.push(
             `${INDENT}${INDENT}# Uncomment to have the edge ask for user and password (HTTP Basic Auth) before a request reaches`,
-            `${INDENT}${INDENT}# this machine. The password is stored in clear text: keep the file out of git then.`,
+            `${INDENT}${INDENT}# this machine. The password is read from the environment variable named here when the tunnel starts,`,
+            `${INDENT}${INDENT}# so it never stands in this file.`,
             `${INDENT}${INDENT}# auth:`,
-            `${INDENT}${INDENT}#     basic: user:password`
+            `${INDENT}${INDENT}#     basic: user:\${${basicAuthVariable(service.name)}}`
         )
     })
 

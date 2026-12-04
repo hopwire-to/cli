@@ -437,7 +437,7 @@ On a service that is not public the key is checked against the format rules and 
 
 | | |
 |---|---|
-| Type | string, `user:password` |
+| Type | string, `user:password` or `user:${NAME}` |
 | Required | no |
 | Default | none: the public URL is open to everyone who knows it |
 
@@ -449,12 +449,18 @@ Rules:
 - The user contains no colon. The password may.
 - No control characters.
 - At most 512 bytes in UTF-8.
+- The password may instead be `${NAME}`: exactly one reference to an environment variable, `NAME` of capital letters, digits and underscores, not starting with a digit, and nothing before or after it. The variable is read when the file is loaded; the rules above then apply to the user and its value. A password that contains `${` in any other form is refused.
 
 `auth` takes the one key `basic`. On a service that is not public the value is checked and otherwise not used.
 
 | Problem | Message |
 |---|---|
 | Not a string, or against a rule | `hopwire.yaml: services.api.auth.basic must be user:password with a user that contains no colon, a password, no control characters and at most 512 bytes.` |
+| `${` in the password, but not one whole reference | `hopwire.yaml: services.api.auth.basic takes a password from the environment only as user:${NAME}, one variable of capital letters, digits and underscores and nothing around it.` |
+| The variable is not set or empty | `hopwire.yaml: services.api.auth.basic takes its password from the environment variable HOPWIRE_BASIC_AUTH_API, which is not set or empty; set it, then start again.` |
+| The value of the variable has a control character or is too long | `hopwire.yaml: services.api.auth.basic takes its password from the environment variable HOPWIRE_BASIC_AUTH_API, whose value has a control character or makes user:password longer than 512 bytes.` |
+
+No message repeats the value of the variable.
 
 See [Basic Auth](#basic-auth) for how it behaves and what to watch out for.
 
@@ -754,7 +760,21 @@ How it behaves:
 - The CLI sends the credentials to the edge with every connect request. The edge keeps a SHA-256 hash of them, not the credentials.
 - The credentials are never printed: not in the startup lines, not in an error.
 
-**The password is in the file in clear text.** There is no way to reference an environment variable or a secret store from `hopwire.yaml`. So:
+**Keep the password out of the file.** Name an environment variable instead of writing the password:
+
+```yaml
+auth:
+    basic: demo:${HOPWIRE_BASIC_AUTH_API}
+```
+
+```bash
+export HOPWIRE_BASIC_AUTH_API='a long random password'
+hopwire up
+```
+
+The variable is read when `hopwire up` loads the file; a missing or empty one stops it with a message that names the variable and the service. `hopwire init` and the Settings tab of the full-screen view write this form, with the variable `HOPWIRE_BASIC_AUTH_<SERVICE>` (the service name in capitals, every character other than a letter or digit as `_`).
+
+A password written as text (`basic: demo:change-me`) still works. It then stands in the file in clear text, so:
 
 - Keep `hopwire.yaml` out of version control. Add it to `.gitignore` and commit an example file with a placeholder instead.
 - Do not reuse a password that protects anything else.

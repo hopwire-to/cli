@@ -1,4 +1,5 @@
 import type { CapturedExchange, LogEntriesPage, WsMessagesPage } from '@hopwire/protocol'
+import { basicAuthVariable } from '../config.js'
 import { curlCommand } from '../curl.js'
 import { printable } from '../output.js'
 import { formatDuration, paint } from '../terminal.js'
@@ -565,15 +566,13 @@ export class App {
         }
         view.box = box
         if (settingKind(id) === 'auth') {
-            // A saved password stands in the file as text: whether Git would take the file along is said here
+            // A saved password goes into the file as a reference to a variable (open 46): which one is said here
             const { shown } = view.access.file
-            void view.access.ignored().then((ignored) => {
-                box.note =
-                    ignored === false
-                        ? `Saved, the password stands in ${shown} as text, and Git does not ignore ${shown} here: it would be committed with it.`
-                        : `Saved, the password stands in ${shown} as text${ignored === true ? '; Git ignores that file here' : ''}.`
-                this.invalidate()
-            })
+            const service = view.access.current.services[Number(id.split(':')[0])]
+            if (service !== undefined) {
+                const variable = basicAuthVariable(service.name)
+                box.note = `Saved, ${shown} reads the password from \${${variable}}: set ${variable} before the next start. This run keeps the password typed here.`
+            }
         }
     }
 

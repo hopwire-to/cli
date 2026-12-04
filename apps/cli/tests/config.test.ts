@@ -450,6 +450,67 @@ services:
         expect(error.message).not.toContain('hunter2')
     })
 
+    describe('a password of auth.basic from the environment', () => {
+        const withReference = (value: string): string => `${MINIMAL}        auth: { basic: "${value}" }\n`
+        const refused = (text: string, env: NodeJS.ProcessEnv): ConfigError => {
+            try {
+                parseConfig(text, 'hopwire.yaml', env)
+            } catch (error) {
+                if (error instanceof ConfigError) {
+                    return error
+                }
+                throw error
+            }
+            throw new Error('Expected the config to be refused')
+        }
+
+        it('resolves user:${NAME} from the environment', () => {
+            const text = withReference('ada:${WEB_PASSWORD}')
+            expect(parseConfig(text, 'hopwire.yaml', { WEB_PASSWORD: 'hunter2' }).services[0]?.basicAuth).toBe(
+                'ada:hunter2'
+            )
+            // A value with a dollar sign is taken as it is
+            expect(parseConfig(text, 'hopwire.yaml', { WEB_PASSWORD: '${X}' }).services[0]?.basicAuth).toBe('ada:${X}')
+        })
+
+        it('leaves the reference as it stands when nothing is resolved', () => {
+            expect(parseConfig(withReference('ada:${WEB_PASSWORD}'), 'hopwire.yaml', null).services[0]?.basicAuth).toBe(
+                'ada:${WEB_PASSWORD}'
+            )
+        })
+
+        it('names the variable and the service of a missing or empty variable, never a value', () => {
+            for (const env of [{}, { WEB_PASSWORD: '' }]) {
+                const error = refused(withReference('ada:${WEB_PASSWORD}'), env)
+                expect(error.path).toBe('services.web.auth.basic')
+                expect(error.message).toContain('WEB_PASSWORD')
+                expect(error.message).toContain('not set or empty')
+            }
+            const error = refused(withReference('ada:${WEB_PASSWORD}'), { WEB_PASSWORD: 'bad\u0007secret' })
+            expect(error.message).toContain('WEB_PASSWORD')
+            expect(error.message).not.toContain('secret')
+        })
+
+        it('keeps a password written as text', () => {
+            expect(parseConfig(withReference('ada:plain$text'), 'hopwire.yaml', {}).services[0]?.basicAuth).toBe(
+                'ada:plain$text'
+            )
+        })
+
+        it.each([
+            ['lowercase', 'ada:${web_password}'],
+            ['text around it', 'ada:pre${WEB_PASSWORD}'],
+            ['two references', 'ada:${A}${B}'],
+            ['an unclosed brace', 'ada:${WEB_PASSWORD'],
+            ['an empty name', 'ada:${}'],
+            ['a leading digit', 'ada:${1PASSWORD}'],
+        ])('refuses a reference with %s', (_, value) => {
+            const error = refused(withReference(value), { A: 'a', B: 'b', WEB_PASSWORD: 'x' })
+            expect(error.path).toBe('services.web.auth.basic')
+            expect(error.message).toContain('user:${NAME}')
+        })
+    })
+
     it('reads the example file of the repository: three services, two public, one with basic auth', async () => {
         const text = await readFile(new URL('../../../hopwire.example.yaml', import.meta.url), 'utf8')
 

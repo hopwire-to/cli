@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { isMap, isNode, isScalar, parseDocument, type Document, type Pair, type YAMLMap } from 'yaml'
 import { isPublicKeyHex, isReservableSubdomain } from '@hopwire/protocol'
-import { isServiceName, parseConfig, type HopwireConfig } from './config.js'
+import { basicAuthVariable, isServiceName, parseConfig, type HopwireConfig } from './config.js'
 import { renderConfig } from './config-template.js'
 import { HopwireError, errorCode } from './errors.js'
 import { defaultLogName } from './log-follow.js'
@@ -595,7 +595,13 @@ export function editConfigText(text: string, before: TunnelSettings, after: Tunn
                 edited =
                     wanted.basicAuth === null
                         ? removeKey(edited, [...service, 'auth', 'basic'], shown)
-                        : setKey(edited, [...service, 'auth', 'basic'], JSON.stringify(wanted.basicAuth), shown)
+                        : // The password stays out of the file: it names the variable to set it in (open 46)
+                          setKey(
+                              edited,
+                              [...service, 'auth', 'basic'],
+                              JSON.stringify(`${authUser(wanted.basicAuth)}:\${${basicAuthVariable(wanted.name)}}`),
+                              shown
+                          )
                 break
             case 'logs':
                 edited =
@@ -609,7 +615,8 @@ export function editConfigText(text: string, before: TunnelSettings, after: Tunn
         }
     }
     // What is written must be a file hopwire up accepts
-    parseConfig(edited, shown)
+    // A variable it names need not be set yet: it is read when the file is started
+    parseConfig(edited, shown, null)
     return edited
 }
 

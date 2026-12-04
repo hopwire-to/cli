@@ -124,8 +124,16 @@ export async function loadConfig(file: string, named: boolean, shown: string = f
     return parseConfig(text, shown)
 }
 
-/** Validates the text of a hopwire.yaml. Throws a ConfigError that names the offending field. */
-export function parseConfig(text: string, file: string = HOPWIRE_YAML_FILE): HopwireConfig {
+/**
+ * Validates the text of a hopwire.yaml. Throws a ConfigError that names the offending field. `env` resolves a
+ * `${NAME}` password of auth.basic (open 46); null checks the file only and leaves the reference as it stands, for a
+ * text that is about to be written rather than run.
+ */
+export function parseConfig(
+    text: string,
+    file: string = HOPWIRE_YAML_FILE,
+    env: NodeJS.ProcessEnv | null = process.env
+): HopwireConfig {
     // logLevel: the parser warns on stderr about a key that is a list or a mapping and quotes it; such a key is
     // refused below, in the one sentence of this module
     const document = parseDocument(text, { prettyErrors: true, uniqueKeys: true, logLevel: 'error' })
@@ -153,14 +161,60 @@ export function parseConfig(text: string, file: string = HOPWIRE_YAML_FILE): Hop
         )
     }
 
+    let config: HopwireConfig
     try {
-        return validate(value, ordered)
+        config = validate(value, ordered)
     } catch (error) {
         if (error instanceof Problem) {
             throw new ConfigError(file, error.path === null ? null : formatPath(error.path), error.problem)
         }
         throw error
     }
+    return env === null
+        ? config
+        : { ...config, services: config.services.map((service) => withPassword(service, env, file)) }
+}
+
+/** A password of auth.basic taken from the environment: exactly one reference, nothing around it. */
+const PASSWORD_REFERENCE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/
+
+/** The user and the variable of `user:${NAME}`; null for a password written as text. */
+export function basicAuthReference(basicAuth: string): { user: string; variable: string } | null {
+    const colon = basicAuth.indexOf(':')
+    const match = PASSWORD_REFERENCE.exec(basicAuth.slice(colon + 1))
+    return colon > 0 && match?.[1] !== undefined ? { user: basicAuth.slice(0, colon), variable: match[1] } : null
+}
+
+/** The variable the Settings tab and hopwire init name for the password of a service: HOPWIRE_BASIC_AUTH_<NAME>. */
+export function basicAuthVariable(service: string): string {
+    return `HOPWIRE_BASIC_AUTH_${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
+}
+
+/** A service with the password of its auth.basic read from the environment, when the file names a variable. */
+function withPassword(service: ServiceConfig, env: NodeJS.ProcessEnv, file: string): ServiceConfig {
+    const reference = service.basicAuth === null ? null : basicAuthReference(service.basicAuth)
+    if (reference === null) {
+        return service
+    }
+    const field = formatPath(['services', service.name, 'auth', 'basic'])
+    const password = env[reference.variable]
+    if (password === undefined || password === '') {
+        throw new ConfigError(
+            file,
+            field,
+            `takes its password from the environment variable ${reference.variable}, which is not set or empty; set it, then start again.`
+        )
+    }
+    const basicAuth = `${reference.user}:${password}`
+    if (!isBasicCredentials(basicAuth)) {
+        // The value is a credential: the sentence never repeats it
+        throw new ConfigError(
+            file,
+            field,
+            `takes its password from the environment variable ${reference.variable}, whose value has a control character or makes user:password longer than 512 bytes.`
+        )
+    }
+    return { ...service, basicAuth }
 }
 
 /**
@@ -460,6 +514,13 @@ function validateService(name: string, value: unknown): ServiceConfig {
                 throw new Problem(
                     [...path, 'auth', 'basic'],
                     'must be user:password with a user that contains no colon, a password, no control characters and at most 512 bytes.'
+                )
+            }
+            const password = auth.basic.slice(auth.basic.indexOf(':') + 1)
+            if (password.includes('${') && basicAuthReference(auth.basic) === null) {
+                throw new Problem(
+                    [...path, 'auth', 'basic'],
+                    'takes a password from the environment only as user:${NAME}, one variable of capital letters, digits and underscores and nothing around it.'
                 )
             }
             basicAuth = auth.basic

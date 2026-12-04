@@ -325,7 +325,8 @@ describe('hopwire init', () => {
         await run(['init'], io())
 
         const text = await written()
-        expect(text).toContain('#     basic: user:password')
+        expect(text).toContain('#     basic: user:${HOPWIRE_BASIC_AUTH_API}')
+        expect(text).toContain('#     basic: user:${HOPWIRE_BASIC_AUTH_HOOKS}')
         expect(uncommented(text)).not.toMatch(/auth|basic/)
         expect(parseConfig(text).services.map((service) => service.basicAuth)).toEqual([null, null])
 

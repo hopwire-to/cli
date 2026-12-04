@@ -251,7 +251,7 @@ A row that needs another setting says so (`needs sharing`, `needs the public URL
 | Save to `hopwire.yaml` | The same, and the setting is written to the file. With `hopwire up` that is the file it started from: only the keys that changed are written, and everything else in the file, comments included, stays as it is. With `hopwire http` there is no file: saving creates `hopwire.yaml` in the working directory, with the text `hopwire init` writes and the settings of this run, to start with `hopwire up` from then on. An existing file is never replaced |
 | Cancel | Nothing |
 
-A saved Basic Auth password stands in `hopwire.yaml` as text, as the file format has it. The box says so before you choose, and whether Git ignores the file there. "For this run" keeps it in memory only. Webhook signing secrets are not set here: the file names the environment variable that holds them.
+A saved Basic Auth password never goes into `hopwire.yaml`: the file gets `user:${HOPWIRE_BASIC_AUTH_<SERVICE>}` (the service name in capitals, other characters as `_`), and the box names the variable to set before the next start. The running tunnel keeps the password you typed. "For this run" keeps it in memory only. Webhook signing secrets are not set here: the file names the environment variable that holds them.
 
 The view stays open while the tunnel restarts, with its list, and the traffic log is the same; a request that arrives in that second or two fails, and the inspector gets a new address (its key is new on every start; `o` opens it). A change the tunnel cannot start with (no login for a public URL, a plan without Team) is not made: the tunnel runs on as it was and the tab says why. `s` saves the settings that run now, `u` undoes the last change. Ports, the target of a service and the inspector are not changed here: they are set when the tunnel is started.
 
@@ -374,7 +374,7 @@ hopwire init --service <name>=<port|url> [--service ...] [--public <name>] [--su
 Writes a commented `hopwire.yaml` that `hopwire up` starts as it is. The text is checked with the same rules as `hopwire up` before it is written, so `init` cannot write a file that `up` refuses. Every field that was not asked is in the file as a comment with its default and one line about it.
 
 - **Never overwrites.** An existing file is refused and stays as it is: `hopwire.yaml already exists; edit it, or remove it and run hopwire init again.`
-- **Never writes a password.** `auth.basic` is only a commented placeholder under each public service.
+- **Never writes a password.** `auth.basic` is only a commented placeholder under each public service, with the password as a reference to an environment variable: `# basic: user:${HOPWIRE_BASIC_AUTH_<SERVICE>}`.
 - **Contacts nothing.** A public service gets `edge.url` and `controlPlane.url` of the account on this machine (`hopwire login`). The API token never goes into the file.
 - **Leaves `.gitignore` alone.** One line says when git does not ignore the file.
 
@@ -467,7 +467,7 @@ The file format has its own page. In short:
 | `services.<name>.local` | required | The local service: an `http` URL on this machine without a path, for example `http://127.0.0.1:3000` |
 | `services.<name>.public` | `false` | Serve it under a public URL |
 | `services.<name>.subdomain` | the fixed `t-...` URL of your organisation | Same rule as `--subdomain` |
-| `services.<name>.auth.basic` | | `user:password` the edge asks of every public request (HTTP Basic Auth) |
+| `services.<name>.auth.basic` | | `user:password` the edge asks of every public request (HTTP Basic Auth); the password may be `${NAME}`, read from the environment |
 | `services.<name>.logs` | none | Log files of the service, as `--log`: a list of paths (relative to the folder of the file) or of `{path, name}` |
 | `p2p.shareLogs` | `false` | Same as `--share-logs`. Needs `p2p.share: true` and a service with `logs` |
 | `capture.logRequestId` | `false` | Same as `--log-request-id`, for every service |

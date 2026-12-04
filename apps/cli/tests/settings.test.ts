@@ -205,18 +205,24 @@ describe('changing a hopwire.yaml as text', () => {
         expect(parseConfig(added).services[2]?.subdomain).toBe('my-hooks')
     })
 
-    it('sets Basic Auth in quotes, changes it and takes its section away with it', () => {
+    it('sets Basic Auth as a reference to a variable, changes it and takes its section away with it', () => {
         const changed = editConfigText(
             example,
             inFile,
             withSetting(inFile, '1:auth', 'ada:a "quoted" #secret'),
             'hopwire.yaml'
         )
+        // Only the one line changes, and the password is not in it
         expect(changedLines(example, changed)).toEqual({
             removed: ['            basic: demo:change-me'],
-            added: ['            basic: "ada:a \\"quoted\\" #secret"'],
+            added: ['            basic: "ada:${HOPWIRE_BASIC_AUTH_API}"'],
         })
-        expect(parseConfig(changed).services[1]?.basicAuth).toBe('ada:a "quoted" #secret')
+        expect(changed).not.toContain('quoted')
+        expect(
+            parseConfig(changed, 'hopwire.yaml', { HOPWIRE_BASIC_AUTH_API: 'a "quoted" #secret' }).services[1]
+                ?.basicAuth
+        ).toBe('ada:a "quoted" #secret')
+        expect(() => parseConfig(changed, 'hopwire.yaml', {})).toThrow(/HOPWIRE_BASIC_AUTH_API/)
 
         const off = editConfigText(example, inFile, withSetting(inFile, '1:auth', null), 'hopwire.yaml')
         expect(parseConfig(off).services[1]?.basicAuth).toBeNull()
@@ -226,8 +232,12 @@ describe('changing a hopwire.yaml as text', () => {
 
         const on = editConfigText(example, inFile, withSetting(inFile, '2:auth', 'ada:secret'), 'hopwire.yaml')
         // The section is added under the service, after its last key
-        expect(on).toContain('        public: true\n        auth:\n            basic: "ada:secret"\n')
-        expect(parseConfig(on).services[2]?.basicAuth).toBe('ada:secret')
+        expect(on).toContain(
+            '        public: true\n        auth:\n            basic: "ada:${HOPWIRE_BASIC_AUTH_HOOKS}"\n'
+        )
+        expect(parseConfig(on, 'hopwire.yaml', { HOPWIRE_BASIC_AUTH_HOOKS: 'secret' }).services[2]?.basicAuth).toBe(
+            'ada:secret'
+        )
     })
 
     it('writes the lists of log files and of allowed keys, and takes them away again', () => {
@@ -384,7 +394,9 @@ describe('the files of a save', () => {
             },
             settings
         )
-        const config = parseConfig(await readFile(target.file, 'utf8'))
+        const text = await readFile(target.file, 'utf8')
+        expect(text).toContain('basic: "ada:${HOPWIRE_BASIC_AUTH_API}"')
+        const config = parseConfig(text, 'hopwire.yaml', { HOPWIRE_BASIC_AUTH_API: 'secret' })
         expect(config.services[0]).toMatchObject({ public: true, subdomain: 'ada', basicAuth: 'ada:secret' })
         expect(config.edgeUrl?.origin).toBe('wss://edge.hwr.test')
     })
