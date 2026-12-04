@@ -102,6 +102,15 @@ describe('hopwire command line', () => {
         ['an option of another command', ['http', '3000', '--replay-target', 'http://127.0.0.1:3000']],
         ['connect without a peer key', ['connect', '--port', '5000']],
         ['connect with a key that is too short', ['connect', 'abc', '--port', '5000']],
+        ['connect with an empty secret', ['connect', `${'a'.repeat(64)}.`, '--port', '5000']],
+        [
+            'connect with a secret that is too short',
+            ['connect', `${'a'.repeat(64)}.${'0'.repeat(31)}`, '--port', '5000'],
+        ],
+        [
+            'connect with a secret that is not hexadecimal',
+            ['connect', `${'a'.repeat(64)}.${'z'.repeat(32)}`, '--port', '5000'],
+        ],
         ['connect without --port', ['connect', 'a'.repeat(64)]],
         ['connect with a port that is not a number', ['connect', 'a'.repeat(64), '--port', 'x']],
         ['connect with an empty --service', ['connect', 'a'.repeat(64), '--port', '0', '--service', '']],

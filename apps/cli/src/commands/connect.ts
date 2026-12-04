@@ -1,5 +1,6 @@
 import { once } from 'node:events'
 import net, { type AddressInfo } from 'node:net'
+import { parseConnectKey } from '@hopwire/protocol'
 import { HopwireError, listenError } from '../errors.js'
 import { loadOrCreateIdentity } from '../identity.js'
 import {
@@ -18,7 +19,10 @@ import { Supervisor, unlessAborted } from '../supervisor.js'
 import type { TeamKeySource } from '../team-keys.js'
 
 export interface ConnectCommandOptions {
-    /** Public key of the teammate's machine as hex */
+    /**
+     * The peer key as the teammate's --share prints it, `<public-key>.<secret>` (spec decision 158), or the bare public
+     * key, which only a sharer with --allow or --team lets in
+     */
     peerKey: string
     /** Loopback port that reaches the teammate's service; 0 picks a free one */
     port: number
@@ -61,8 +65,16 @@ export interface RunningConnect {
  * encrypted HyperDHT stream into the teammate's interceptor. A first stream is opened before the listener, so a
  * wrong key, a refusal or a failed hole punch is reported at once instead of on the first request.
  */
-export async function startConnect(options: ConnectCommandOptions): Promise<RunningConnect> {
-    options.signal?.throwIfAborted()
+export async function startConnect(given: ConnectCommandOptions): Promise<RunningConnect> {
+    given.signal?.throwIfAborted()
+    const key = parseConnectKey(given.peerKey)
+    if (key === null) {
+        throw new HopwireError(
+            'The peer key must be the key hopwire http --share prints: 64 hexadecimal characters, a dot and 32 more (<public-key>.<secret>)'
+        )
+    }
+    // From here on the peer key is the public key of the teammate's machine; the secret only travels in the preface
+    const options: ConnectCommandOptions = { ...given, peerKey: key.publicKey }
     const identity = await loadOrCreateIdentity(options.dataDir)
     const ownKey = identity.publicKey.toString('hex')
 
@@ -89,6 +101,7 @@ export async function startConnect(options: ConnectCommandOptions): Promise<Runn
     const connector = createPeerConnector({
         identity,
         peerKey: options.peerKey,
+        secret: key.secret,
         service: options.service,
         bootstrap: options.bootstrap,
         relay,
@@ -323,6 +336,10 @@ function connectError(
         case 'busy':
             return new HopwireError(
                 `The peer ${peer} has as many connections open as it accepts; close some of yours or try again later.`
+            )
+        case 'wrong_secret':
+            return new HopwireError(
+                'The key is missing its secret or the secret is wrong; ask your teammate for the full key that hopwire http --share prints (<public-key>.<secret>).'
             )
         case 'bad_preface':
         case 'bad_reply':

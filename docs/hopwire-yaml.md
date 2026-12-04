@@ -240,7 +240,7 @@ Read this before you turn it on:
 
 - The shared log holds headers and bodies as captured, including credentials.
 - It is the whole log of the data directory, earlier runs included, whether those were shared or not.
-- The peer key is not a secret: the nodes of the DHT see it. Without `p2p.allow`, anyone with the log key can read the log and anyone who knows the peer key can reach the services.
+- The peer key is `<public-key>.<secret>`; the nodes of the DHT see only the public key. Without `p2p.allow`, anyone with the log key can read the log and anyone with the whole peer key can reach the services.
 
 With `false`, no identity is created and nothing connects to the DHT.
 
@@ -612,7 +612,7 @@ Forwarding   <entry point> -> <local URL>
 Public URL   <url>                         only for a public service
 ...                                        the four lines again for each service
 Traffic log  <log-key> (<n> exchanges)
-Peer key     <public key of this machine>  only with p2p.share: true
+Peer key     <public key of this machine>.<secret>  only with p2p.share: true
 Notice       ...                           only with p2p.share: true
 Logs         <name>  <path>                one per log file under services.<name>.logs
 Notice       ...                           only with p2p.shareLogs: true
@@ -638,7 +638,7 @@ A public service with `auth.basic` marks its URL: `Public URL   <url> (asks for 
 
 The `Notice` line with `p2p.share: true`:
 
-- Without `p2p.allow`: `Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Anyone with the log key can read it. The peer key is not a secret (the nodes of the DHT see it), and anyone who knows it can reach the service; restrict both with p2p.allow in hopwire.yaml.`
+- Without `p2p.allow`: `Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Anyone with the log key can read it, and anyone with the whole peer key can reach the service (the part after the dot is its secret; the nodes of the DHT see only the part before it); restrict both with p2p.allow in hopwire.yaml.`
 - With `p2p.allow`: the same first two sentences, then `Only the 2 allowed keys can read it or reach the service.` (or `Only the one allowed key ...`).
 - With `p2p.team`: the same first two sentences, then `Only machines of the members of <organisation> can read it or reach the service (3 keys now; the list follows the team).`
 
@@ -711,7 +711,7 @@ Mode         private (direct P2P: no account, no servers of ours, end-to-end enc
 Forwarding   http://127.0.0.1:4043 -> http://127.0.0.1:9000
 Traffic log  <log-key> (0 exchanges)
 Peer key     <peer-key>
-Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Anyone with the log key can read it. The peer key is not a secret (the nodes of the DHT see it), and anyone who knows it can reach the service; restrict both with p2p.allow in hopwire.yaml.
+Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Anyone with the log key can read it, and anyone with the whole peer key can reach the service (the part after the dot is its secret; the nodes of the DHT see only the part before it); restrict both with p2p.allow in hopwire.yaml.
 Inspector    http://127.0.0.1:4040/<key>
 ```
 

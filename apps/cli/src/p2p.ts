@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import type http from 'node:http'
 import type { Duplex } from 'node:stream'
 import HyperDHT, { type BootstrapNode, type NoiseStream } from 'hyperdht'
@@ -8,7 +9,9 @@ import {
     decodeP2pPrefaceReply,
     encodeP2pPreface,
     encodeP2pPrefaceReply,
+    formatConnectKey,
     type P2pErrorCode,
+    type P2pPreface,
 } from '@hopwire/protocol'
 import { RECONNECT_BACKOFF_MS } from '@hopwire/protocol'
 import { HopwireError } from './errors.js'
@@ -95,6 +98,11 @@ export interface SharingOptions extends P2pNetwork {
     services: ReadonlyMap<string, Interceptor>
     /** Public keys (hex) that may connect and watch; null allows every key */
     allow: readonly string[] | null
+    /**
+     * The secret of the connect key (hex, spec decision 158). Without --allow and --team a `hopwire connect` stream
+     * is let in only with this secret in its preface; with them the list names the peers and the secret is not needed
+     */
+    secret: string
     /** A list that changes while the tunnel runs; a key then has to be on it, and on `allow` when there is one */
     admission?: Admission
     /** Limits of a teammate's stream; the defaults unless a test shortens them */
@@ -136,8 +144,10 @@ export interface StreamTimeouts {
 }
 
 export interface Sharing {
-    /** The identity's public key as hex: what a teammate passes to `hopwire connect` */
+    /** The identity's public key as hex */
     peerKey: string
+    /** `<public-key>.<secret>`: what a teammate passes to `hopwire connect` */
+    connectKey: string
     /** With --relay: why its first listen socket could not be opened, null when it is open (or without --relay) */
     relayProblem: string | null
     /**
@@ -161,6 +171,7 @@ export interface Sharing {
  */
 export async function startSharing(options: SharingOptions): Promise<Sharing> {
     const { identity, log } = options
+    const secret = Buffer.from(options.secret, 'hex')
     const allowed = options.allow === null ? null : new Set(options.allow.map((key) => key.toLowerCase()))
     const refuses = (remotePublicKey: Buffer): boolean =>
         allowed !== null && !allowed.has(remotePublicKey.toString('hex'))
@@ -313,13 +324,19 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
             return
         }
 
-        let requested: string | null
+        let preface: P2pPreface
         try {
-            requested = decodeP2pPreface(line).service
+            preface = decodeP2pPreface(line)
         } catch {
             refuse('bad_preface')
             return
         }
+        // An allowlist or the team already names who gets in; otherwise the secret of the connect key is the gate
+        if (allowed === null && admission === null && !sameSecret(preface.secret, secret)) {
+            refuse('wrong_secret')
+            return
+        }
+        const requested = preface.service
 
         const chosen = selectService([...servers.keys()], requested)
         if ('error' in chosen) {
@@ -443,7 +460,14 @@ export async function startSharing(options: SharingOptions): Promise<Sharing> {
         throw error
     }
 
-    return { peerKey: identity.publicKey.toString('hex'), relayProblem, dhtReached: dhtAnswered(dht), close }
+    const peerKey = identity.publicKey.toString('hex')
+    return {
+        peerKey,
+        connectKey: formatConnectKey(peerKey, options.secret),
+        relayProblem,
+        dhtReached: dhtAnswered(dht),
+        close,
+    }
 }
 
 /**
@@ -503,6 +527,15 @@ function watchHttpConnection(socket: Duplex, timeouts: StreamTimeouts): Connecti
 }
 
 /** Which service a preface selects: null stands for the only one. */
+/** Whether the secret of a preface is the sharer's, compared in constant time; a missing one never is. */
+function sameSecret(offered: string | undefined, secret: Buffer): boolean {
+    if (offered === undefined) {
+        return false
+    }
+    const given = Buffer.from(offered, 'hex')
+    return given.length === secret.length && timingSafeEqual(given, secret)
+}
+
 export function selectService(
     names: readonly string[],
     requested: string | null
@@ -531,12 +564,14 @@ export class PeerConnectError extends Error {
 }
 
 /** Answers of the sharer itself: the stream reached it, so another path would get the same answer. */
-const SHARER_ANSWERS: readonly string[] = ['unknown_service', 'service_required', 'bad_preface', 'busy']
+const SHARER_ANSWERS: readonly string[] = ['unknown_service', 'service_required', 'bad_preface', 'busy', 'wrong_secret']
 
 export interface PeerConnectorOptions extends P2pNetwork {
     identity: KeyPair
     /** Public key of the sharer as hex */
     peerKey: string
+    /** The secret part of the connect key, hex; null for a bare public key (only a sharer with --allow or --team takes it) */
+    secret?: string | null
     /** null selects the sharer's only service */
     service: string | null
     /** --relay: when no direct stream comes about, the relay of the edge is tried */
@@ -690,7 +725,7 @@ export function sameNetworkFailure(error: unknown): SameNetwork {
 export function createPeerConnector(options: PeerConnectorOptions): PeerConnector {
     const dht = new HyperDHT({ bootstrap: options.bootstrap })
     const peerKey = Buffer.from(options.peerKey, 'hex')
-    const preface = encodeP2pPreface(options.service)
+    const preface = encodeP2pPreface(options.service, options.secret ?? null)
     const sockets = new Set<Duplex>()
     let throughRelay = false
 

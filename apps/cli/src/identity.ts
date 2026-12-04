@@ -85,6 +85,77 @@ export async function replaceIdentity(dataDir: string): Promise<KeyPair> {
     return identity
 }
 
+const CONNECT_SECRET_FILE = 'connect-secret'
+const CONNECT_SECRET_BYTES = 16
+
+/**
+ * The secret of this machine's connect key (`<public-key>.<secret>`, spec decision 158): 16 random bytes as hex in
+ * `connect-secret` of the data directory, next to the identity and like it readable for its owner only. Created on
+ * first use, so the key `hopwire http --share` prints stays the same across restarts.
+ */
+export async function loadOrCreateConnectSecret(dataDir: string): Promise<string> {
+    const file = path.join(dataDir, CONNECT_SECRET_FILE)
+    const existing = await readSecret(file)
+    if (existing !== null) {
+        return existing
+    }
+    await mkdir(dataDir, { recursive: true, mode: 0o700 })
+    const secret = randomBytes(CONNECT_SECRET_BYTES).toString('hex')
+    // Linked into place like the identity: complete or not at all, and never over a secret another process wrote
+    const draft = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    await writeFile(draft, `${secret}\n`, { mode: 0o600, flag: 'wx' })
+    try {
+        await link(draft, file)
+    } catch (error) {
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST') {
+            const raced = await readSecret(file)
+            if (raced !== null) {
+                return raced
+            }
+        }
+        throw error
+    } finally {
+        await unlink(draft)
+    }
+    return secret
+}
+
+/** A new connect secret for `hopwire rotate`, renamed over the old one. */
+export async function replaceConnectSecret(dataDir: string): Promise<string> {
+    const file = path.join(dataDir, CONNECT_SECRET_FILE)
+    await mkdir(dataDir, { recursive: true, mode: 0o700 })
+    const secret = randomBytes(CONNECT_SECRET_BYTES).toString('hex')
+    const draft = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+    await writeFile(draft, `${secret}\n`, { mode: 0o600, flag: 'wx' })
+    try {
+        await rename(draft, file)
+    } catch (error) {
+        await unlink(draft).catch(() => {})
+        throw error
+    }
+    return secret
+}
+
+async function readSecret(file: string): Promise<string | null> {
+    let text: string
+    try {
+        text = await readFile(file, 'utf8')
+    } catch (error) {
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+            return null
+        }
+        throw error
+    }
+    const secret = text.trim()
+    if (!/^[0-9a-f]{32}$/.test(secret)) {
+        throw new HopwireError(
+            `The connect secret ${file} is damaged; move it away and run the command again to create a new one (the key teammates connect with changes).`
+        )
+    }
+    await chmod(file, 0o600)
+    return secret
+}
+
 /** The key pair that belongs to a seed. */
 export function keyPairFromSeed(seed: Buffer): KeyPair {
     const privateKey = createPrivateKey({

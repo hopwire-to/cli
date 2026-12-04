@@ -4,7 +4,13 @@ import path from 'node:path'
 import HyperDHT from 'hyperdht'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { HopwireError } from '../src/errors.js'
-import { deriveKeyPair, keyPairFromSeed, loadOrCreateIdentity } from '../src/identity.js'
+import {
+    deriveKeyPair,
+    keyPairFromSeed,
+    loadOrCreateConnectSecret,
+    loadOrCreateIdentity,
+    replaceConnectSecret,
+} from '../src/identity.js'
 
 describe('identity', () => {
     let dir: string
@@ -102,5 +108,51 @@ describe('identity', () => {
         await expect(loading).rejects.toBeInstanceOf(HopwireError)
         await expect(loading).rejects.toThrow(`The identity file ${file} is damaged`)
         expect(await readFile(file, 'utf8')).toBe(content)
+    })
+})
+
+describe('connect secret', () => {
+    let dir: string
+
+    beforeEach(async () => {
+        dir = await mkdtemp(path.join(os.tmpdir(), 'hopwire-connect-secret-test-'))
+    })
+
+    afterEach(async () => {
+        await rm(dir, { recursive: true, force: true })
+    })
+
+    it('is 16 random bytes as hex, stored for its owner only and the same on every start', async () => {
+        const created = await loadOrCreateConnectSecret(dir)
+        expect(created).toMatch(/^[0-9a-f]{32}$/)
+        expect(await loadOrCreateConnectSecret(dir)).toBe(created)
+        expect(await readFile(path.join(dir, 'connect-secret'), 'utf8')).toBe(`${created}\n`)
+        if (process.platform !== 'win32') {
+            expect((await stat(path.join(dir, 'connect-secret'))).mode & 0o777).toBe(0o600)
+        }
+        expect(await readdir(dir)).toEqual(['connect-secret'])
+    })
+
+    it('differs between data directories and gives several starts at the same moment the same secret', async () => {
+        const other = await mkdtemp(path.join(os.tmpdir(), 'hopwire-connect-secret-test-'))
+        try {
+            const secrets = await Promise.all(Array.from({ length: 8 }, () => loadOrCreateConnectSecret(dir)))
+            expect(new Set(secrets).size).toBe(1)
+            expect(await loadOrCreateConnectSecret(other)).not.toBe(secrets[0])
+        } finally {
+            await rm(other, { recursive: true, force: true })
+        }
+    })
+
+    it('is replaced by a new one on rotation', async () => {
+        const before = await loadOrCreateConnectSecret(dir)
+        const after = await replaceConnectSecret(dir)
+        expect(after).not.toBe(before)
+        expect(await loadOrCreateConnectSecret(dir)).toBe(after)
+    })
+
+    it('refuses a damaged file instead of replacing it', async () => {
+        await writeFile(path.join(dir, 'connect-secret'), 'not a secret\n')
+        await expect(loadOrCreateConnectSecret(dir)).rejects.toBeInstanceOf(HopwireError)
     })
 })

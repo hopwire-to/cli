@@ -172,8 +172,8 @@ Mode         private, relayed (P2P with your team through the relay of the Hopwi
 With `--public` a `Public URL` line follows `Forwarding`. When the subdomain has custom domains (Pro and Team plans), the line names them first and the hwr.sh URL after "also", for example `Public URL   https://api.example.com (also https://myapp.hwr.sh)`; it is printed once, at the start. A logged-in tunnel adds a `Usage` line after it (see [Plans, limits and usage](#plans-limits-and-usage)). With `--share` a `Peer key` line and a `Notice` line follow `Traffic log`:
 
 ```text
-Peer key     <public key of this machine>
-Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Anyone with the log key can read it. The peer key is not a secret (the nodes of the DHT see it), and anyone who knows it can reach the service; restrict both with --allow <pubkey>.
+Peer key     <public key of this machine>.<secret>
+Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Anyone with the log key can read it, and anyone with the whole peer key can reach the service (the part after the dot is its secret; the nodes of the DHT see only the part before it); restrict both with --allow <pubkey>.
 ```
 
 With `--allow` the notice ends with `Only the one allowed key can read it or reach the service.` (or `Only the 2 allowed keys ...`). With `--team` it ends with `Only machines of the members of <organisation> can read it or reach the service (3 keys now; the list follows the team).`
@@ -631,12 +631,12 @@ A connection that fails later closes the client's connection and prints the reas
 ### Examples
 
 ```bash
-hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd --port 5000
+hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f --port 5000
 curl http://127.0.0.1:5000/health
 ```
 
 ```bash
-hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd --port 0 --service api
+hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f --port 0 --service api
 ```
 
 ---

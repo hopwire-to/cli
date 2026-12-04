@@ -95,13 +95,13 @@ export type ShareAccess = number | null | { team: string; keys: number }
  * is how the user sets an allowlist: the option of `hopwire http`, or the key of hopwire.yaml.
  *
  * It says two things a user would not guess. The log that is shared is the one log of the data directory, with
- * everything earlier runs captured, shared or not. And the peer key is no password: the sharer announces it to the
- * DHT, whose nodes see it, so without an allowlist nobody was chosen.
+ * everything earlier runs captured, shared or not. And the peer key is a password only in its part after the dot:
+ * the sharer announces the public key before it to the DHT, whose nodes see it (spec decision 158).
  */
 export function shareNotice(allowed: ShareAccess, restrictWith = '--allow <pubkey>'): string {
     const who =
         allowed === null
-            ? `Anyone with the log key can read it. The peer key is not a secret (the nodes of the DHT see it), and anyone who knows it can reach the service; restrict both with ${restrictWith}.`
+            ? `Anyone with the log key can read it, and anyone with the whole peer key can reach the service (the part after the dot is its secret; the nodes of the DHT see only the part before it); restrict both with ${restrictWith}.`
             : typeof allowed === 'number'
               ? `Only the ${allowed === 1 ? 'one allowed key' : `${allowed} allowed keys`} can read it or reach the service.`
               : `Only machines of the members of ${printable(allowed.team)} can read it or reach the service (${allowed.keys === 1 ? 'one key' : `${allowed.keys} keys`} now; the list follows the team).`

@@ -10,8 +10,12 @@ export const P2P_PREFACE_VERSION = 1
 /** Longest preface or answer line, its terminating newline included. */
 export const P2P_PREFACE_MAX_BYTES = 1024
 
-/** `busy`: the sharer holds as many streams as it accepts, in total or from this peer key; the peer may try again later */
-export const P2P_ERROR_CODES = ['unknown_service', 'service_required', 'bad_preface', 'busy'] as const
+/**
+ * `busy`: the sharer holds as many streams as it accepts, in total or from this peer key; the peer may try again later.
+ * `wrong_secret`: the sharer admits by the secret of its connect key, and the preface carried none or another one
+ * (spec decision 158).
+ */
+export const P2P_ERROR_CODES = ['unknown_service', 'service_required', 'bad_preface', 'busy', 'wrong_secret'] as const
 
 export type P2pErrorCode = (typeof P2P_ERROR_CODES)[number]
 
@@ -19,6 +23,8 @@ export interface P2pPreface {
     v: typeof P2P_PREFACE_VERSION
     /** null selects the only service of the sharer */
     service: string | null
+    /** The secret part of the connect key `<public-key>.<secret>` (spec decision 158); absent with a bare public key */
+    secret?: string
 }
 
 export type P2pPrefaceReply = { ok: true } | { error: P2pErrorCode }
@@ -30,16 +36,47 @@ export function isPublicKeyHex(value: string): boolean {
     return PUBLIC_KEY_HEX.test(value)
 }
 
+/** Bytes of the secret in a connect key. */
+export const CONNECT_SECRET_BYTES = 16
+
+/** The secret of a connect key as the CLI prints and accepts it: 32 hexadecimal characters. */
+const CONNECT_SECRET_HEX = /^[0-9a-f]{32}$/i
+
+export function isConnectSecretHex(value: string): boolean {
+    return CONNECT_SECRET_HEX.test(value)
+}
+
+/**
+ * Reads the key `hopwire connect` takes: `<public-key>.<secret>`, as `hopwire http --share` prints it, or a bare
+ * public key. Both parts come back in lower case; null when the text is neither.
+ */
+export function parseConnectKey(text: string): { publicKey: string; secret: string | null } | null {
+    const [publicKey, secret, ...rest] = text.split('.')
+    if (publicKey === undefined || !isPublicKeyHex(publicKey) || rest.length > 0) {
+        return null
+    }
+    if (secret === undefined) {
+        return { publicKey: publicKey.toLowerCase(), secret: null }
+    }
+    return isConnectSecretHex(secret) ? { publicKey: publicKey.toLowerCase(), secret: secret.toLowerCase() } : null
+}
+
+/** The key a sharer prints for teammates: its public key and the secret, joined by a dot. */
+export function formatConnectKey(publicKey: string, secret: string): string {
+    return `${publicKey}.${secret}`
+}
+
 /** The preface line, newline included. Throws ProtocolError when the service name makes it too long. */
-export function encodeP2pPreface(service: string | null): string {
-    const preface: P2pPreface = { v: P2P_PREFACE_VERSION, service }
+export function encodeP2pPreface(service: string | null, secret: string | null = null): string {
+    const preface: P2pPreface =
+        secret === null ? { v: P2P_PREFACE_VERSION, service } : { v: P2P_PREFACE_VERSION, service, secret }
     return line(JSON.stringify(preface), 'The service name is too long for the connect preface')
 }
 
 /** Reads a preface line (with or without its newline). Throws ProtocolError for anything that is not a valid preface. */
 export function decodeP2pPreface(text: string): P2pPreface {
     const preface = parseLine(text, 'preface')
-    if (Object.keys(preface).some((name) => name !== 'v' && name !== 'service')) {
+    if (Object.keys(preface).some((name) => name !== 'v' && name !== 'service' && name !== 'secret')) {
         throw new ProtocolError('The connect preface has an unknown field')
     }
     if (preface.v !== P2P_PREFACE_VERSION) {
@@ -49,7 +86,14 @@ export function decodeP2pPreface(text: string): P2pPreface {
     if (service !== null && (typeof service !== 'string' || service === '')) {
         throw new ProtocolError('The connect preface must name a service or carry null')
     }
-    return { v: P2P_PREFACE_VERSION, service }
+    const { secret } = preface
+    if (secret === undefined) {
+        return { v: P2P_PREFACE_VERSION, service }
+    }
+    if (typeof secret !== 'string' || !isConnectSecretHex(secret)) {
+        throw new ProtocolError('The secret of the connect preface must be 32 hexadecimal characters')
+    }
+    return { v: P2P_PREFACE_VERSION, service, secret: secret.toLowerCase() }
 }
 
 export function encodeP2pPrefaceReply(reply: P2pPrefaceReply): string {

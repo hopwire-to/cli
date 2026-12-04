@@ -346,7 +346,7 @@ services:
 
         it('lets a teammate reach each service by its name, and logs the request as p2p_peer', async () => {
             const tunnel = await up(yaml('p2p:\n    share: true'), { bootstrap: testnet.bootstrap })
-            expect(tunnel.peerKey).toMatch(/^[0-9a-f]{64}$/)
+            expect(tunnel.peerKey).toMatch(/^[0-9a-f]{64}\.[0-9a-f]{32}$/)
 
             const connect = async (service: string | null) => {
                 const connected = await startConnect({

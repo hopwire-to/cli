@@ -6,7 +6,7 @@ import type { CapturedExchange, InspectorStatus, UsageSnapshot } from '@hopwire/
 import type { ControlPlaneClient } from './control-plane-client.js'
 import type { BridgeEvent, EdgeBridge } from './edge-bridge.js'
 import { HopwireError, errorCode, listenError } from './errors.js'
-import { loadOrCreateIdentity } from './identity.js'
+import { loadOrCreateConnectSecret, loadOrCreateIdentity } from './identity.js'
 import { startAgentSocket } from './agent-socket.js'
 import { createInspectorApi, withLocalLogs } from './inspector-api.js'
 import { startInspectorServer } from './inspector-server.js'
@@ -176,7 +176,7 @@ export interface Serving {
     logKey: string
     /** Exchanges in the log at the start */
     logLength: number
-    /** Public key of this machine, null without sharing */
+    /** The connect key teammates pass to `hopwire connect`: `<public-key>.<secret>` (spec decision 158); null without sharing */
     peerKey: string | null
     /** With --team: the organisation whose members are let in and how many keys that were at the start */
     team: { organisation: string; keys: number } | null
@@ -334,6 +334,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
         if (options.share) {
             proceed()
             const identity = await loadOrCreateIdentity(options.dataDir)
+            const secret = await loadOrCreateConnectSecret(options.dataDir)
             let admission: Admission | undefined
             if (options.team !== undefined) {
                 // Loaded only here: without --team private mode asks no server anything
@@ -363,6 +364,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 log,
                 services: interceptors,
                 allow: options.allow.length > 0 ? options.allow : null,
+                secret,
                 admission,
                 bootstrap: options.bootstrap,
                 signal: options.signal,
@@ -371,7 +373,7 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 onPeerEvent: options.onPeerEvent,
             })
             supervisor.add('p2p', () => sharing.close())
-            peerKey = sharing.peerKey
+            peerKey = sharing.connectKey
             dhtReached = sharing.dhtReached
             if (options.relay !== undefined) {
                 relay = { edgeUrl: options.relay.edgeUrl, problem: sharing.relayProblem }

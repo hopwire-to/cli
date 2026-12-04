@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { CapturedExchange } from '@hopwire/protocol'
 import { run } from '../src/cli.js'
 import { HopwireError } from '../src/errors.js'
-import { loadOrCreateIdentity } from '../src/identity.js'
+import { loadOrCreateConnectSecret, loadOrCreateIdentity } from '../src/identity.js'
 import { ExchangeLog } from '../src/log.js'
 
 function exchange(id: string): CapturedExchange {
@@ -37,6 +37,7 @@ describe('hopwire rotate', () => {
 
     it('gives the data directory a new peer key and a new log key, and keeps the history', async () => {
         const before = (await loadOrCreateIdentity(dir)).publicKey.toString('hex')
+        const secretBefore = await loadOrCreateConnectSecret(dir)
         const old = await ExchangeLog.open(path.join(dir, 'store'))
         const oldKey = old.key
         await old.append(exchange('one'))
@@ -46,6 +47,8 @@ describe('hopwire rotate', () => {
         expect(await rotate()).toBeNull()
 
         const after = (await loadOrCreateIdentity(dir)).publicKey.toString('hex')
+        const secret = await loadOrCreateConnectSecret(dir)
+        expect(secret).not.toBe(secretBefore)
         expect(after).not.toBe(before)
         expect((await stat(path.join(dir, 'identity.json'))).mode & 0o777).toBe(0o600)
 
@@ -57,7 +60,7 @@ describe('hopwire rotate', () => {
 
             expect(lines.slice(0, 3)).toEqual([
                 `Rotated      the keys of ${dir}; the old ones no longer lead anywhere`,
-                `Peer key     ${after}`,
+                `Peer key     ${after}.${secret}`,
                 `Traffic log  ${log.key} (2 exchanges)`,
             ])
         } finally {
@@ -66,7 +69,8 @@ describe('hopwire rotate', () => {
         // Neither old key is printed, and nothing of the old log is left behind
         expect(lines.join('\n')).not.toContain(before)
         expect(lines.join('\n')).not.toContain(oldKey)
-        expect((await readdir(dir)).sort()).toEqual(['identity.json', 'store'])
+        expect(lines.join('\n')).not.toContain(secretBefore)
+        expect((await readdir(dir)).sort()).toEqual(['connect-secret', 'identity.json', 'store'])
         expect(lines).toContain(
             '  What somebody already copied from the old log stays with them: change any credentials it held.'
         )
@@ -104,7 +108,7 @@ describe('hopwire rotate', () => {
         lines = []
         await rotate()
 
-        expect(lines[1]).toMatch(/^Peer key {5}[0-9a-f]{64}$/)
+        expect(lines[1]).toMatch(/^Peer key {5}[0-9a-f]{64}\.[0-9a-f]{32}$/)
         expect(lines[1]).not.toBe(first)
         expect(lines[2]).toMatch(/^Traffic log {2}[0-9a-f]{64} \(0 exchanges\)$/)
     })

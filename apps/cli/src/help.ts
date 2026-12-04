@@ -131,7 +131,12 @@ export const COMMANDS: Record<string, CommandHelp> = {
             { flag: '--team', what: 'For a teammate who shares with --team' },
             { flag: '--relay', what: 'Go through the edge when no direct connection comes about' },
         ],
-        examples: [['hopwire connect <peer-key> --port 4141', 'Then send requests to http://127.0.0.1:4141']],
+        examples: [
+            [
+                'hopwire connect <public-key>.<secret> --port 4141',
+                'With the whole key their --share prints; then send requests to http://127.0.0.1:4141',
+            ],
+        ],
         docs: 'private-mode',
     },
     fix: {

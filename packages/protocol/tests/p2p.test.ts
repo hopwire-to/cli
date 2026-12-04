@@ -8,7 +8,9 @@ import {
     encodeP2pFlowMessage,
     encodeP2pPreface,
     encodeP2pPrefaceReply,
+    formatConnectKey,
     isPublicKeyHex,
+    parseConnectKey,
 } from '../src/index.js'
 
 describe('connect preface', () => {
@@ -27,6 +29,20 @@ describe('connect preface', () => {
         expect(decodeP2pPrefaceReply('{"error":"bad_preface"}\n')).toEqual({ error: 'bad_preface' })
     })
 
+    it('carries the secret of the connect key when there is one (spec decision 158)', () => {
+        const secret = 'ab'.repeat(16)
+        expect(encodeP2pPreface(null, secret)).toBe(`{"v":1,"service":null,"secret":"${secret}"}\n`)
+        expect(encodeP2pPreface('api', null)).toBe('{"v":1,"service":"api"}\n')
+        expect(decodeP2pPreface(encodeP2pPreface('api', secret))).toEqual({ v: 1, service: 'api', secret })
+        expect(decodeP2pPreface(`{"v":1,"service":null,"secret":"${secret.toUpperCase()}"}`)).toEqual({
+            v: 1,
+            service: null,
+            secret,
+        })
+        expect(encodeP2pPrefaceReply({ error: 'wrong_secret' })).toBe('{"error":"wrong_secret"}\n')
+        expect(decodeP2pPrefaceReply('{"error":"wrong_secret"}')).toEqual({ error: 'wrong_secret' })
+    })
+
     it.each([
         ['text that is not JSON', 'GET / HTTP/1.1'],
         ['an array', '[1]'],
@@ -36,6 +52,9 @@ describe('connect preface', () => {
         ['an empty service name', '{"v":1,"service":""}'],
         ['a service that is not a string', '{"v":1,"service":7}'],
         ['an unknown field', '{"v":1,"service":null,"token":"x"}'],
+        ['a secret that is not hex', `{"v":1,"service":null,"secret":"${'z'.repeat(32)}"}`],
+        ['a secret of the wrong length', `{"v":1,"service":null,"secret":"${'a'.repeat(30)}"}`],
+        ['a secret that is not a string', '{"v":1,"service":null,"secret":7}'],
         ['a line above the limit', `{"v":1,"service":"${'a'.repeat(P2P_PREFACE_MAX_BYTES)}"}`],
     ])('rejects %s as a preface', (_label, text) => {
         expect(() => decodeP2pPreface(text)).toThrow(ProtocolError)
@@ -65,6 +84,29 @@ describe('public keys', () => {
         expect(isPublicKeyHex('a'.repeat(63))).toBe(false)
         expect(isPublicKeyHex('g'.repeat(64))).toBe(false)
         expect(isPublicKeyHex(`${'a'.repeat(64)}\n`)).toBe(false)
+    })
+})
+
+describe('connect keys', () => {
+    const publicKey = 'a'.repeat(64)
+    const secret = '0f'.repeat(16)
+
+    it('are the public key and the secret joined by a dot, or a bare public key', () => {
+        expect(formatConnectKey(publicKey, secret)).toBe(`${publicKey}.${secret}`)
+        expect(parseConnectKey(`${publicKey}.${secret}`)).toEqual({ publicKey, secret })
+        expect(parseConnectKey(`${publicKey.toUpperCase()}.${secret.toUpperCase()}`)).toEqual({ publicKey, secret })
+        expect(parseConnectKey(publicKey)).toEqual({ publicKey, secret: null })
+    })
+
+    it.each([
+        ['an empty secret', `${'a'.repeat(64)}.`],
+        ['a short secret', `${'a'.repeat(64)}.${'0'.repeat(31)}`],
+        ['a secret that is not hex', `${'a'.repeat(64)}.${'x'.repeat(32)}`],
+        ['a third part', `${'a'.repeat(64)}.${'0'.repeat(32)}.${'0'.repeat(32)}`],
+        ['a short public key', `${'a'.repeat(63)}.${'0'.repeat(32)}`],
+        ['nothing', ''],
+    ])('rejects %s', (_label, text) => {
+        expect(parseConnectKey(text)).toBeNull()
     })
 })
 

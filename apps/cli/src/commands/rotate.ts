@@ -1,8 +1,8 @@
 import { rename, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { isCapturedExchange } from '@hopwire/protocol'
+import { formatConnectKey, isCapturedExchange } from '@hopwire/protocol'
 import { storeError } from '../errors.js'
-import { replaceIdentity } from '../identity.js'
+import { replaceConnectSecret, replaceIdentity } from '../identity.js'
 import { ExchangeLog } from '../log.js'
 import { rotateGuide } from '../output.js'
 
@@ -65,9 +65,11 @@ export async function rotate(options: RotateOptions): Promise<void> {
     await rm(retired, { recursive: true, force: true })
 
     const identity = await replaceIdentity(options.dataDir)
+    // The secret of the connect key goes with the identity: the old connect key leads nowhere either way
+    const secret = await replaceConnectSecret(options.dataDir)
 
     options.print(`Rotated      the keys of ${options.dataDir}; the old ones no longer lead anywhere`)
-    options.print(`Peer key     ${identity.publicKey.toString('hex')}`)
+    options.print(`Peer key     ${formatConnectKey(identity.publicKey.toString('hex'), secret)}`)
     options.print(`Traffic log  ${logKey} (${length} exchanges)`)
     for (const line of rotateGuide()) {
         options.print(line)

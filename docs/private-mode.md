@@ -55,8 +55,8 @@ hopwire http 3000 --share
 Mode         private (direct P2P: no account, no servers of ours, end-to-end encrypted between you and the teammates you choose)
 Forwarding   http://127.0.0.1:4041 -> http://127.0.0.1:3000
 Traffic log  5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f (0 exchanges)
-Peer key     a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd
-Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Anyone with the log key can read it. The peer key is not a secret (the nodes of the DHT see it), and anyone who knows it can reach the service; restrict both with --allow <pubkey>.
+Peer key     a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f
+Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Anyone with the log key can read it, and anyone with the whole peer key can reach the service (the part after the dot is its secret; the nodes of the DHT see only the part before it); restrict both with --allow <pubkey>.
 Inspector    http://127.0.0.1:4040/<key>
 ```
 
@@ -94,7 +94,7 @@ The `Notice` line is printed on every start with `--share`. It says three things
 
 1. **The log holds headers and bodies as captured, including credentials.** Authorization headers, cookies, API keys and webhook signatures are stored as they arrived. Bodies are captured up to 2 MB each. Whoever reads the log reads all of it.
 2. **It is the whole log of the data directory, earlier runs included.** There is one traffic log per data directory, and it has the same key every time. Sharing it today also shares what you captured last week without `--share`. The `Traffic log` line tells you how many exchanges are already in it.
-3. **Without `--allow`, the keys are the only gate.** Anyone with the log key can read the log. The peer key is not a secret, because the nodes of the DHT see it, and anyone who knows it can reach the service.
+3. **Without `--allow`, the keys are the only gate.** Anyone with the log key can read the log. The peer key is `<public-key>.<secret>`: the nodes of the DHT see the public key, never the secret after the dot, and anyone with the whole peer key can reach the service.
 
 With `--allow` the last part of the notice changes to:
 
@@ -171,14 +171,14 @@ hopwire http 3000 --share --team
 Mode         private (direct P2P with your team only: end-to-end encrypted, your traffic passes no server; the control plane of your account names the keys of the team)
 Forwarding   http://127.0.0.1:4041 -> http://127.0.0.1:3000
 Traffic log  5d1e0c4b7a69f3028e1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f3a2b1 (0 exchanges)
-Peer key     a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd
+Peer key     a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f
 Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Only machines of the members of Acme can read it or reach the service (3 keys now; the list follows the team).
 ```
 
 A teammate adds `--team` to their command:
 
 ```sh
-hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd --port 4141 --team
+hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f --port 4141 --team
 hopwire watch 5d1e0c4b7a69f3028e1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f3a2b1 --team
 ```
 
@@ -264,7 +264,7 @@ Traffic log  <new log key> (42 exchanges)
 ## Reach a teammate's service: `hopwire connect <peer-key>`
 
 ```sh
-hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd --port 5000
+hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f --port 5000
 ```
 
 ```text
@@ -400,7 +400,7 @@ hopwire http 3000 --share --allow 7c0e5a1d93b2f4486a7d8e9f0a1b2c3d4e5f60718293a4
 Mode         private (direct P2P: no account, no servers of ours, end-to-end encrypted between you and the teammates you choose)
 Forwarding   http://127.0.0.1:4041 -> http://127.0.0.1:3000
 Traffic log  5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f (0 exchanges)
-Peer key     a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd
+Peer key     a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f
 Notice       The shared log contains headers and bodies as captured, including credentials. It is the whole log of this data directory, earlier runs included. Only the one allowed key can read it or reach the service.
 Inspector    http://127.0.0.1:4040/<key>
 ```
@@ -502,7 +502,7 @@ On the Team plan a connection that cannot be made directly can go through the re
 
 ```sh
 hopwire http 3000 --share --team --relay
-hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd --port 4141 --team --relay
+hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f --port 4141 --team --relay
 hopwire watch 5d1e0c4b7a69f3028e1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f3a2b1 --team --relay
 ```
 
@@ -566,7 +566,7 @@ services:
 All services write to the one traffic log of the data directory, so one log key covers them all. A teammate picks a service by name:
 
 ```sh
-hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd --port 5000 --service api
+hopwire connect a3f9c2e17b4d6058c1e2f3a4b5c6d7e8f90123456789abcdef0123456789abcd.5b8e0c3f7a1d9e2b4c6f8a0d2e4b6c8f --port 5000 --service api
 ```
 
 `p2p.allow` must list at least one key. To let in everyone who has the keys, remove `allow` from the file. The notice then points to `p2p.allow in hopwire.yaml` instead of `--allow <pubkey>`.

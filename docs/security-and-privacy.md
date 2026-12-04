@@ -167,7 +167,7 @@ hopwire http 3000 --share
 
 This prints two keys. They do different things:
 
-- **Peer key**: the public key of your machine. A teammate uses it with `hopwire connect <peer-key> --port <port>` to reach your local service.
+- **Peer key**: the public key of your machine and, after a dot, a secret that stays the same across restarts (`hopwire rotate` replaces both). A teammate uses it with `hopwire connect <peer-key> --port <port>` to reach your local service.
 - **Log key** (the `Traffic log` line): whoever has it can replicate your traffic log with `hopwire watch <log-key>`.
 
 ### What it guarantees
@@ -194,7 +194,7 @@ Read these before you share. The CLI prints the first three as a one-line `Notic
 
 - **Teammates with the log key see everything captured.** Headers and bodies as captured, including credentials. With `--share-logs`, teammates also see new entries of the log files you name.
 - **The shared log is the whole log of the data directory**, earlier runs included, whether those runs were shared or not. If the directory holds traffic your teammate should not see, share from a fresh one with `--data-dir`.
-- **Without `--allow`, the peer key is not a secret.** Sharing announces it to the DHT, whose nodes see it, and anyone who knows it can reach the shared service. Without `--allow`, anyone with the log key can read the log.
+- **Without `--allow`, the whole peer key is the gate.** It is `<public-key>.<secret>`: sharing announces the public key to the DHT, whose nodes see it, and anyone with the whole key can reach the shared service. Without `--allow`, anyone with the log key can read the log.
 - **DHT nodes see metadata.** The nodes of the public HyperDHT see IP addresses, public keys and discovery keys. They never see content, and a discovery key does not reveal the log key.
 - **Your teammate learns your IP address**, and you learn theirs. The connection is direct, unless it goes through the relay of `--relay`.
 - **With `hopwire connect`, the teammate records what you send.** Everything you send through the connection lands in their traffic log, headers, cookies, form fields and passwords included, and they can share that log with others. The CLI prints a `Notice` line saying so every time you connect.

@@ -29,6 +29,9 @@ import {
 import { close, createRecordingServer, listen, type SeenRequest } from './helpers.js'
 import { startSocketService } from './websocket-helpers.js'
 
+/** The secret of the sharer's connect key in these tests */
+const SECRET = '0123456789abcdef0123456789abcdef'
+
 function exchange(requestPath: string): CapturedExchange {
     return {
         id: `id-${requestPath}`,
@@ -92,7 +95,16 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         timeouts?: Partial<StreamTimeouts>,
         limits?: Partial<StreamLimits>
     ): Promise<Sharing> {
-        sharing = await startSharing({ identity, log, services, allow, timeouts, limits, bootstrap: testnet.bootstrap })
+        sharing = await startSharing({
+            identity,
+            log,
+            services,
+            allow,
+            secret: SECRET,
+            timeouts,
+            limits,
+            bootstrap: testnet.bootstrap,
+        })
         return sharing
     }
 
@@ -155,14 +167,15 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         await share()
 
         const unnamed = rawStream()
-        unnamed.socket.write('{"v":1,"service":null}\n')
+        unnamed.socket.write('{"v":1,"service":null,"secret":"0123456789abcdef0123456789abcdef"}\n')
         expect(await unnamed.ended).toBe('{"error":"service_required"}\n')
 
         const unknown = rawStream()
-        unknown.socket.write('{"v":1,"service":"billing"}\n')
+        unknown.socket.write('{"v":1,"service":"billing","secret":"0123456789abcdef0123456789abcdef"}\n')
         expect(await unknown.ended).toBe('{"error":"unknown_service"}\n')
 
         const connector = createPeerConnector({
+            secret: SECRET,
             identity: keyPairFromSeed(Buffer.alloc(32, 2)),
             peerKey: identity.publicKey.toString('hex'),
             service: null,
@@ -179,7 +192,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
 
         // Preface and request in one write: what follows the first line must not be lost
         socket.write(
-            '{"v":1,"service":"web"}\nPOST /hooks?x=1 HTTP/1.1\r\nHost: web.local\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi'
+            '{"v":1,"service":"web","secret":"0123456789abcdef0123456789abcdef"}\nPOST /hooks?x=1 HTTP/1.1\r\nHost: web.local\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi'
         )
         const answer = await ended
 
@@ -203,7 +216,9 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         const started = await share()
         const { socket, ended } = rawStream()
 
-        socket.write('{"v":1,"service":null}\nGET /one HTTP/1.1\r\nHost: a\r\n\r\n')
+        socket.write(
+            '{"v":1,"service":null,"secret":"0123456789abcdef0123456789abcdef"}\nGET /one HTTP/1.1\r\nHost: a\r\n\r\n'
+        )
         await expect.poll(() => seen.api?.length).toBe(1)
         socket.write('GET /two HTTP/1.1\r\nHost: a\r\n\r\n')
         await expect.poll(() => seen.api?.length).toBe(2)
@@ -216,6 +231,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
 
         // Nobody answers on the key any more
         const connector = createPeerConnector({
+            secret: SECRET,
             identity: keyPairFromSeed(Buffer.alloc(32, 2)),
             peerKey: identity.publicKey.toString('hex'),
             service: null,
@@ -225,6 +241,40 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         await expect(connector.open()).rejects.toBeInstanceOf(PeerConnectError)
     })
 
+    it('answers wrong_secret to a preface without the secret or with another one (spec decision 158)', async () => {
+        await share()
+
+        const missing = rawStream()
+        missing.socket.write('{"v":1,"service":null}\nGET / HTTP/1.1\r\nHost: a\r\n\r\n')
+        expect(await missing.ended).toBe('{"error":"wrong_secret"}\n')
+
+        const other = rawStream()
+        other.socket.write(`{"v":1,"service":null,"secret":"${'f'.repeat(32)}"}\nGET / HTTP/1.1\r\nHost: a\r\n\r\n`)
+        expect(await other.ended).toBe('{"error":"wrong_secret"}\n')
+        expect(seen.api).toHaveLength(0)
+
+        const connect = (secret: string | null) => {
+            const connector = createPeerConnector({
+                secret,
+                identity: keyPairFromSeed(Buffer.alloc(32, 2)),
+                peerKey: identity.publicKey.toString('hex'),
+                service: null,
+                bootstrap: testnet.bootstrap,
+            })
+            cleanup.push(() => connector.close())
+            return connector.open()
+        }
+        await expect(connect(null)).rejects.toEqual(new PeerConnectError('wrong_secret'))
+        await expect(connect('0'.repeat(32))).rejects.toEqual(new PeerConnectError('wrong_secret'))
+        expect((await connect(SECRET)).destroyed).toBe(false)
+    })
+
+    it('prints the connect key as the public key and the secret joined by a dot', async () => {
+        const started = await share()
+        expect(started.peerKey).toBe(identity.publicKey.toString('hex'))
+        expect(started.connectKey).toBe(`${identity.publicKey.toString('hex')}.${SECRET}`)
+    })
+
     it('enforces the allowlist in the firewall: a refused key never gets a stream', async () => {
         const friend = keyPairFromSeed(Buffer.alloc(32, 2))
         const stranger = keyPairFromSeed(Buffer.alloc(32, 3))
@@ -232,6 +282,8 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
 
         const open = (keyPair: KeyPair) => {
             const connector = createPeerConnector({
+                // No secret: the list already names who gets in (spec decision 158)
+                secret: null,
                 identity: keyPair,
                 peerKey: identity.publicKey.toString('hex'),
                 service: null,
@@ -255,6 +307,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         const listeners: Array<() => void> = []
         await log.append(exchange('/shared'))
         sharing = await startSharing({
+            secret: SECRET,
             identity,
             log,
             services,
@@ -277,6 +330,8 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
 
         const open = (keyPair: KeyPair) => {
             const connector = createPeerConnector({
+                // No secret: the list already names who gets in (spec decision 158)
+                secret: null,
                 identity: keyPair,
                 peerKey: identity.publicKey.toString('hex'),
                 service: null,
@@ -325,9 +380,11 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         await share(null, { requestHeadMs: 400 })
 
         const silent = rawStream()
-        silent.socket.write('{"v":1,"service":null}\n')
+        silent.socket.write('{"v":1,"service":null,"secret":"0123456789abcdef0123456789abcdef"}\n')
         const half = rawStream()
-        half.socket.write('{"v":1,"service":null}\nGET /never-finished HTTP/1.1\r\nHost: a\r\nX-Slow: ')
+        half.socket.write(
+            '{"v":1,"service":null,"secret":"0123456789abcdef0123456789abcdef"}\nGET /never-finished HTTP/1.1\r\nHost: a\r\nX-Slow: '
+        )
 
         const started = Date.now()
         expect(await silent.ended).toBe('{"ok":true}\n')
@@ -347,9 +404,13 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         await share(null, { requestHeadMs: 400 })
 
         const waiting = rawStream()
-        waiting.socket.write('{"v":1,"service":"slow"}\nGET /slow HTTP/1.1\r\nHost: a\r\n\r\n')
+        waiting.socket.write(
+            '{"v":1,"service":"slow","secret":"0123456789abcdef0123456789abcdef"}\nGET /slow HTTP/1.1\r\nHost: a\r\n\r\n'
+        )
         const idle = rawStream()
-        idle.socket.write('{"v":1,"service":"api"}\nGET /quick HTTP/1.1\r\nHost: a\r\n\r\n')
+        idle.socket.write(
+            '{"v":1,"service":"api","secret":"0123456789abcdef0123456789abcdef"}\nGET /quick HTTP/1.1\r\nHost: a\r\n\r\n'
+        )
 
         // The answered stream is kept for a next request, then closed by the sharer
         const started = Date.now()
@@ -375,7 +436,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
             received = Buffer.concat([received, chunk])
         })
         socket.write(
-            '{"v":1,"service":"ws"}\nGET /echo HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+            '{"v":1,"service":"ws","secret":"0123456789abcdef0123456789abcdef"}\nGET /echo HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
                 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n'
         )
         const seen = await socketService.socket(0)
@@ -405,7 +466,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         /** A stream that sends its preface and stays; resolves with the first answer line of the sharer */
         const open = async (keyPair: KeyPair) => {
             const stream = rawStream(keyPair)
-            stream.socket.write('{"v":1,"service":null}\n')
+            stream.socket.write('{"v":1,"service":null,"secret":"0123456789abcdef0123456789abcdef"}\n')
             const answer = await readLine(stream.socket, 64, 10_000)
             return { ...stream, answer }
         }
@@ -434,6 +495,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
     it('reports busy to hopwire connect in words of its own', async () => {
         await share(null, undefined, { total: 0 })
         const connector = createPeerConnector({
+            secret: SECRET,
             identity: keyPairFromSeed(Buffer.alloc(32, 2)),
             peerKey: identity.publicKey.toString('hex'),
             service: null,
@@ -463,7 +525,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         const { socket, ended } = rawStream()
 
         socket.write(
-            '{"v":1,"service":null}\nPOST /upload HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\nonly the start'
+            '{"v":1,"service":null,"secret":"0123456789abcdef0123456789abcdef"}\nPOST /upload HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\nonly the start'
         )
 
         const started = Date.now()
@@ -475,6 +537,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
     it('reports teammates who start and stop watching the log, and who connect to a service', async () => {
         const events: PeerEvent[] = []
         sharing = await startSharing({
+            secret: SECRET,
             identity,
             log,
             services,
@@ -486,7 +549,9 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         // hopwire connect: one stream with a request
         const caller = keyPairFromSeed(Buffer.alloc(32, 9))
         const { socket, ended } = rawStream(caller)
-        socket.write('{"v":1,"service":"api"}\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
+        socket.write(
+            '{"v":1,"service":"api","secret":"0123456789abcdef0123456789abcdef"}\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'
+        )
         await ended
         await expect.poll(() => events).toContainEqual({ type: 'connected', key: caller.publicKey.toString('hex') })
 
@@ -513,6 +578,7 @@ describe('P2P engine on a local testnet', { timeout: 60_000 }, () => {
         cleanup.push(() => third.close())
         await third.append(exchange('/third-party'))
         const thirdSharing = await startSharing({
+            secret: SECRET,
             identity: keyPairFromSeed(Buffer.alloc(32, 4)),
             log: third,
             services: new Map(),

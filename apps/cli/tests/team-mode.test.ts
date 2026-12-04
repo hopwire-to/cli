@@ -151,7 +151,7 @@ describe('private mode for the team only (--team)', { timeout: 60_000 }, () => {
         expect(linesA).toContain(`      hopwire watch ${a.logKey} --replay-target http://127.0.0.1:3000 --team`)
         // What the control plane got: the API token and the public key of the machine, nothing else
         expect(controlPlane.requests.map((request) => [request.path, request.body])).toEqual([
-            ['/api/v1/team-keys', JSON.stringify({ peerKey: a.peerKey })],
+            ['/api/v1/team-keys', JSON.stringify({ peerKey: a.peerKey?.split('.')[0] })],
         ])
 
         const b = await connect(a.peerKey, tokenB)
@@ -188,7 +188,7 @@ describe('private mode for the team only (--team)', { timeout: 60_000 }, () => {
         await expect(watch(a.logKey, tokenC, dirC)).rejects.toThrow(/shares with another team/)
 
         expect(seen).toHaveLength(0)
-        expect(controlPlane.teamKeysOf('org-acme')).toEqual([a.peerKey])
+        expect(controlPlane.teamKeysOf('org-acme')).toEqual([a.peerKey?.split('.')[0]])
     })
 
     it('cuts a member off whose API token was revoked', async () => {

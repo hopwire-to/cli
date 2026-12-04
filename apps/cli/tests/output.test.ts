@@ -55,7 +55,9 @@ describe('notice of a shared tunnel', () => {
         // Not only what this run captures
         expect(notice).toContain('It is the whole log of this data directory, earlier runs included.')
         // The peer key is announced to the DHT: without an allowlist it protects nothing
-        expect(notice).toContain('The peer key is not a secret (the nodes of the DHT see it)')
+        expect(notice).toContain(
+            'anyone with the whole peer key can reach the service (the part after the dot is its secret'
+        )
         expect(notice).toContain('restrict both with --allow <pubkey>.')
     })
 

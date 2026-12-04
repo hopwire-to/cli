@@ -13,7 +13,7 @@ import { CONNECT_RECORDING_NOTICE, startConnect } from '../src/commands/connect.
 import { startHttpTunnel, type HttpCommandOptions, type RunningTunnel } from '../src/commands/http.js'
 import { startWatch, type RunningWatch } from '../src/commands/watch.js'
 import { HopwireError } from '../src/errors.js'
-import { loadOrCreateIdentity } from '../src/identity.js'
+import { loadOrCreateConnectSecret, loadOrCreateIdentity } from '../src/identity.js'
 import { AGENTS_ALLOWED_LINE, MODE_LOCAL, MODE_P2P } from '../src/output.js'
 import {
     close,
@@ -389,7 +389,7 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
         expect(Buffer.from(logged.at(-1)?.exchange.request.bodyBase64 ?? '', 'base64').toString()).toBe('{"order":7}')
 
         expect(linesB[0]).toBe(MODE_P2P)
-        expect(linesB).toContain(`Forwarding   ${b.url} -> peer ${a.peerKey}`)
+        expect(linesB).toContain(`Forwarding   ${b.url} -> peer ${a.peerKey?.split('.')[0]}`)
         expect(linesB).toContain(`Peer key     ${b.peerKey}`)
         // the one connecting is told that the peer records what it sends (spec decision 112)
         expect(linesB).toContain(CONNECT_RECORDING_NOTICE)
@@ -631,7 +631,11 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
         expect(linesA.join('\n')).not.toMatch(/nothing is shared/i)
 
         // The peer key is the identity of the data directory, stored for its owner only
-        expect(a.peerKey).toBe((await loadOrCreateIdentity(dirA)).publicKey.toString('hex'))
+        // With the secret of the connect key after the dot, stored next to it (spec decision 158)
+        expect(a.peerKey).toBe(
+            `${(await loadOrCreateIdentity(dirA)).publicKey.toString('hex')}.${await loadOrCreateConnectSecret(dirA)}`
+        )
+        expect((await stat(path.join(dirA, 'connect-secret'))).mode & 0o777).toBe(0o600)
         expect((await stat(path.join(dirA, 'identity.json'))).mode & 0o777).toBe(0o600)
         expect((await fetch(`${a.inspectorUrl}/api/status`).then((r) => r.json())) as InspectorStatus).toMatchObject({
             mode: 'private',
@@ -696,7 +700,7 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
         // The right name and no name (the only service) both work
         const named = await connect(a.peerKey ?? '', 'api')
         expect((await fetch(`${named.url}/named`)).status).toBe(200)
-        expect(linesB).toContain(`Forwarding   ${named.url} -> peer ${a.peerKey} (service api)`)
+        expect(linesB).toContain(`Forwarding   ${named.url} -> peer ${a.peerKey?.split('.')[0]} (service api)`)
     })
 })
 

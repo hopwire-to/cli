@@ -48,7 +48,7 @@ describe('the process entry point', { timeout: 30_000 }, () => {
         [
             'a peer key that is none',
             ['connect', 'abc', '--port', '0'],
-            'The peer key must be a public key: 64 hexadecimal characters, as hopwire prints them',
+            'The peer key must be the key hopwire http --share prints: 64 hexadecimal characters, a dot and 32 more (<public-key>.<secret>)',
         ],
     ])('exits with 2 and points to the help for %s', async (_label, argv, sentence) => {
         await main(proc(argv))

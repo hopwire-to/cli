@@ -8,6 +8,7 @@ import {
     RANDOM_SUBDOMAIN_BYTES,
     HOPWIRE_YAML_FILE,
     isPublicKeyHex,
+    parseConnectKey,
     isReservableSubdomain,
     randomSubdomain,
 } from '@hopwire/protocol'
@@ -84,7 +85,8 @@ Commands:
   hopwire id                  Print the public key of this machine (creates the identity on first use)
   hopwire rotate              New peer key and new log key for this machine, for when a key went to the wrong
                               person: the old keys no longer lead anywhere, the traffic history is kept
-  hopwire connect <peer-key>  Reach a teammate's shared service on 127.0.0.1:<port>
+  hopwire connect <peer-key>  Reach a teammate's shared service on 127.0.0.1:<port>, with the whole
+                              peer key their --share prints (<public-key>.<secret>)
   hopwire watch <log-key>     Follow a teammate's shared traffic log live in the inspector
   hopwire login               Sign in through the browser and store an API token of the control plane on this
                               machine, for public mode (--token pastes a token instead)
@@ -569,7 +571,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         if (values.port === undefined) {
             throw new UsageError('hopwire connect needs --port <port>, the loopback port that reaches the peer')
         }
-        const peerKey = parseKey(rest[0], 'The peer key').toLowerCase()
+        const peerKey = parseConnectKeyArgument(rest[0])
         const port = parsePort(values.port, '--port', 0)
         const service = parseService(values.service)
         const allowHosts = (values['allow-host'] ?? []).map(parseAllowedHost)
@@ -1151,6 +1153,16 @@ function parseKey(value: string | undefined, label: string): string {
         throw new UsageError(`${label} must be a public key: 64 hexadecimal characters, as hopwire prints them`)
     }
     return value
+}
+
+/** The key of `hopwire connect`: `<public-key>.<secret>` or a bare public key, in lower case. */
+function parseConnectKeyArgument(value: string | undefined): string {
+    if (value === undefined || parseConnectKey(value) === null) {
+        throw new UsageError(
+            'The peer key must be the key hopwire http --share prints: 64 hexadecimal characters, a dot and 32 more (<public-key>.<secret>)'
+        )
+    }
+    return value.toLowerCase()
 }
 
 function parseService(value: string | undefined): string | null {
