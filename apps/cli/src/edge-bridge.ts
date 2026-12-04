@@ -4,6 +4,7 @@ import { proxiedConnection, proxyFor, throughProxy } from './outbound-proxy.js'
 import {
     BASIC_AUTH_HEADER,
     CHUNK_SIZE_BYTES,
+    CLOSE_CODE_BLOCKED,
     CLOSE_CODE_IDLE,
     CLOSE_CODE_REPLACED,
     CLOSE_CODE_TOKEN_EXPIRED,
@@ -908,6 +909,14 @@ export async function startEdgeBridge(options: EdgeBridgeOptions): Promise<EdgeB
             giveUp(
                 new HopwireError(
                     `The edge closed the tunnel for ${subdomain} after 24 hours without a request, as the plan of your organisation does; start Hopwire again to reconnect it.`
+                )
+            )
+            return
+        }
+        if (code === CLOSE_CODE_BLOCKED) {
+            giveUp(
+                new HopwireError(
+                    `The edge closed the tunnel for ${subdomain}: Hopwire blocked this address. Write to Hopwire support if you think this is a mistake.`
                 )
             )
             return

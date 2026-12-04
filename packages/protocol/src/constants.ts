@@ -62,6 +62,8 @@ export const CLOSE_CODE_REPLACED = 4000
 export const CLOSE_CODE_TOKEN_EXPIRED = 4001
 /** The plan closes a tunnel that had no request for its idle time (Free: 24 hours); the CLI does not reconnect */
 export const CLOSE_CODE_IDLE = 4002
+/** An operator blocked the subdomain or a custom host of the tunnel at the edge (open 62d); the CLI does not reconnect */
+export const CLOSE_CODE_BLOCKED = 4003
 
 /**
  * Path on the edge's own host (not on a tunnel host) where the control plane asks for the usage numbers of its
@@ -82,6 +84,12 @@ export const EDGE_CERTIFICATES_PATH = '/_hopwire/certificates'
  * STATS_TOKEN_AUDIENCE. Counts only, no host, organisation or content.
  */
 export const EDGE_STATS_PATH = '/_hopwire/stats'
+
+/**
+ * Path on the edge's own host (never on a tunnel or custom host) where the control plane's admin panel hands the edge
+ * the whole list of blocked subdomains and hosts (open 62d): POST with a blocked token, see BLOCKED_TOKEN_AUDIENCE.
+ */
+export const EDGE_BLOCKED_PATH = '/_hopwire/blocked'
 
 /**
  * On the answer to the connect request of a tunnel with a plan: today's usage of its organisation, JSON
@@ -127,6 +135,9 @@ export const CERTIFICATES_TOKEN_AUDIENCE = 'hopwire-edge-certs'
 
 /** Audience (`aud`) of a stats token, signed with the same key; the edge takes it only at EDGE_STATS_PATH. */
 export const STATS_TOKEN_AUDIENCE = 'hopwire-edge-stats'
+
+/** Audience (`aud`) of a blocked token, signed with the same key; the edge takes it only at EDGE_BLOCKED_PATH. */
+export const BLOCKED_TOKEN_AUDIENCE = 'hopwire-edge-blocked'
 
 /** Most custom domains one connect token names in its `dom` claim (spec phase 14: 5 on Team). */
 export const CUSTOM_DOMAINS_PER_TOKEN = 5
