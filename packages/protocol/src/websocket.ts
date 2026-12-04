@@ -14,6 +14,12 @@ import { getHeaderValues, withoutHopByHopHeaders, type HeaderList } from './head
 /** Client WebSocket connections one public tunnel carries at a time unless the edge is configured otherwise. */
 export const WEBSOCKETS_PER_TUNNEL = 10
 
+/** Of those, the ones one client address may hold at a time (open 49), unless the edge is configured otherwise. */
+export const WEBSOCKETS_PER_CLIENT = 3
+
+/** A public WebSocket with no message in either direction for this long is closed with 1001 (open 49). */
+export const WEBSOCKET_IDLE_MS = 10 * 60 * 1000
+
 /** Largest WebSocket message that is passed through. A longer one ends its connection with code 1009. */
 export const WS_MESSAGE_MAX_BYTES = 1024 * 1024
 
