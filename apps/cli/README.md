@@ -7,7 +7,7 @@ Record, share and replay the HTTP traffic of your local services.
   end-to-end encrypted, so they can watch it live and replay requests against their own `localhost`.
 - **Public mode** (free account): a public HTTPS URL for your local service, for webhooks and demos.
 
-Requires Node.js 20 or newer.
+Requires Node.js 20 or newer. With Homebrew: `brew install hopwire-to/tap/hopwire`.
 
 ```bash
 npm install -g hopwire

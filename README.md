@@ -9,7 +9,7 @@ machine: the `hopwire` command line tool, the local inspector and the protocol t
 - **Public mode** (free account): a public HTTPS URL for your local service, for webhooks and demos.
 - **Coding agents**: `hopwire mcp` lets a coding agent on your machine find, read and replay captured requests.
 
-Requires Node.js 20 or newer.
+Requires Node.js 20 or newer. With Homebrew: `brew install hopwire-to/tap/hopwire`.
 
 ```bash
 npm install -g hopwire

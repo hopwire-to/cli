@@ -11,7 +11,7 @@ This page takes you from nothing to a first recorded request. Everything on it s
 
 ## Before you start
 
-- Node.js 20 or newer.
+- Node.js 20 or newer (Homebrew brings its own).
 - A service that answers HTTP on a local port. The examples use port 3000.
 
 ## Install
@@ -19,6 +19,14 @@ This page takes you from nothing to a first recorded request. Everything on it s
 ```bash
 npm install -g hopwire
 ```
+
+Or with Homebrew, on macOS and Linux:
+
+```bash
+brew install hopwire-to/tap/hopwire
+```
+
+It is the same package from npm, pinned by its checksum and run with Homebrew's Node.js. Update it with `brew upgrade hopwire`.
 
 Check that it runs:
 
