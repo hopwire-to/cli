@@ -46,6 +46,15 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
     let linesB: string[]
     let running: Array<{ close(): Promise<void> }>
 
+    /**
+     * The print function of one start: it writes to the array of the test that started it. A line
+     * an instance prints late, after its test (a peer that disconnects while it closes), must not
+     * land in the lines of the next test.
+     */
+    function printer(lines: string[]): (line: string) => void {
+        return (line) => lines.push(line)
+    }
+
     /** A: `hopwire http <a-port> --share [--allow ...]` */
     async function share(options: Partial<HttpCommandOptions> = {}): Promise<RunningTunnel> {
         const tunnel = await startHttpTunnel({
@@ -54,7 +63,7 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
             inspectPort: 0,
             dataDir: dirA,
             serviceName: 'default',
-            print: (line) => linesA.push(line),
+            print: printer(linesA),
             share: true,
             bootstrap: testnet.bootstrap,
             inspectorFiles: ui,
@@ -71,7 +80,7 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
             replayTarget: replayTarget === null ? null : new URL(replayTarget),
             inspectPort: 0,
             dataDir: dirB,
-            print: (line) => linesB.push(line),
+            print: printer(linesB),
             bootstrap: testnet.bootstrap,
             inspectorFiles: ui,
         })
@@ -87,7 +96,7 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
             service,
             allowHosts,
             dataDir: dirB,
-            print: (line) => linesB.push(line),
+            print: printer(linesB),
             bootstrap: testnet.bootstrap,
         })
         running.push(connected)
@@ -247,7 +256,7 @@ describe('private mode between two data directories', { timeout: 60_000 }, () =>
             replayTarget: new URL(urlB),
             inspectPort: 0,
             dataDir: dirB,
-            print: (line) => linesB.push(line),
+            print: printer(linesB),
             bootstrap: testnet.bootstrap,
             inspectorFiles: ui,
             agent: true,
