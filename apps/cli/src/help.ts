@@ -270,7 +270,7 @@ export function overview(): string {
         for (const [name = ''] of group.rows) {
             const command = COMMANDS[name]
             if (command !== undefined) {
-                lines.push(`  ${`${name} ${command.args}`.trimEnd().padEnd(19)}${command.summary}`)
+                lines.push(`  ${`${name} ${command.args}`.trimEnd().padEnd(21)}${command.summary}`)
             }
         }
         lines.push('')

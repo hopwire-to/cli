@@ -19,6 +19,20 @@ describe('the help', () => {
         }
     })
 
+    it('keeps a gap between every command and its summary', () => {
+        for (const [name, command] of Object.entries(COMMANDS)) {
+            const head = `${name} ${command.args}`.trimEnd()
+            const line = overview()
+                .split('\n')
+                .find((candidate) => candidate.startsWith(`  ${head}`) && candidate.endsWith(command.summary))
+
+            if (line !== undefined) {
+                expect(line.slice(2 + head.length, -command.summary.length)).toMatch(/^ {2,}$/)
+            }
+        }
+        expect(overview()).toContain('fix [<exchange-id>]  Replay a failed request until it passes')
+    })
+
     it('is the overview for hopwire, hopwire --help and hopwire help', async () => {
         expect(await printed([])).toBe(overview())
         expect(await printed(['--help'])).toBe(overview())
