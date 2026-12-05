@@ -136,6 +136,9 @@ describe('metered usage (phase 9)', () => {
         expect(decodeMeteringClaims(undefined)).toEqual({ v: 0, on: false })
         expect(decodeMeteringClaims({ v: 7, on: false, cur: 'nonsense' })).toEqual({ v: 7, on: false })
         expect(decodeMeteringClaims(met)).toEqual(met)
+        // a signup credit as the cap: only true is carried, and a claim without it stays as it was
+        expect(decodeMeteringClaims({ ...met, credit: true })).toEqual({ ...met, credit: true })
+        expect(decodeMeteringClaims({ ...met, credit: 'yes' })).toEqual(met)
         for (const bad of [
             null,
             'on',

@@ -107,7 +107,7 @@ export type BridgeEvent =
      * The organisation used up a daily limit of its plan: public requests get 429 for `resetsInMs` (until 00:00 UTC).
      * `cap`: it reached its metered usage cap for the month; beyond the daily limits requests get 429
      */
-    | { type: 'limit_reached'; meter: UsageMeter | 'cap'; resetsInMs: number }
+    | { type: 'limit_reached'; meter: UsageMeter | 'cap'; resetsInMs: number; credit?: true }
     /** The organisation's metered usage this month passed another tenth of its cap */
     | { type: 'metered_usage'; metered: MeteredSnapshot }
 
@@ -519,7 +519,12 @@ export async function startEdgeBridge(options: EdgeBridgeOptions): Promise<EdgeB
                 return
             case 'limit_reached':
                 if (from === socket && !closed) {
-                    options.onEvent?.({ type: 'limit_reached', meter: frame.meter, resetsInMs: frame.resetsInMs })
+                    options.onEvent?.({
+                        type: 'limit_reached',
+                        meter: frame.meter,
+                        resetsInMs: frame.resetsInMs,
+                        ...(frame.credit === true ? { credit: true as const } : {}),
+                    })
                 }
                 return
             case 'metered_usage': {
@@ -529,6 +534,7 @@ export async function startEdgeBridge(options: EdgeBridgeOptions): Promise<EdgeB
                     costMinor: frame.costMinor,
                     capMinor: frame.capMinor,
                     capped: frame.capped,
+                    ...(frame.credit === true ? { credit: true as const } : {}),
                 }
                 // The cap itself is told by limit_reached
                 if (from === socket && !closed && passedStep(metered) && !metered.capped) {

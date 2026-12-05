@@ -1170,6 +1170,15 @@ Usage        free plan, today (UTC): 12 of 2,000 requests, 1.2 MB of 200 MB, 3 s
   ```
 
   The other two read `Daily data limit` and `Daily in-flight time`. With several services, `hopwire up` adds `(service <name>)`. The tunnel keeps running.
+- With a signup credit and metered usage off, the `Usage` line ends with what is left of it (`; signup credit EUR 4.97 left for usage beyond the daily limits`). The CLI prints a `Credit` line each time another tenth of it is used, and a `Limit` line when it is used up:
+
+  ```text
+  Credit       EUR 0.50 of your signup credit paid for usage beyond the daily limits; EUR 4.50 left, nothing is charged
+  Limit        Signup credit used up; beyond the daily limits public requests are answered 429, and the daily limits come back at 00:00 UTC. Nothing is charged
+  ```
+
+  With metered usage on as well, the lines are those of metered usage, and the cap they show is the owner's cap plus the credit, which pays first.
+
 - A connect refused with `429` because all tunnels the plan allows are online ends the command with the edge's sentence and exit code 1. It is not retried.
 - On Free, the edge closes a tunnel after 24 hours without a public request; the command ends with exit code 1. Starting it again reconnects under the same URL.
 

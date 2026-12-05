@@ -107,6 +107,8 @@ export interface LimitReachedFrame {
     type: 'limit_reached'
     meter: UsageMeter | 'cap'
     resetsInMs: number
+    /** With `cap`: what is used up is a signup credit, not a cap the owner set */
+    credit?: true
 }
 
 /** See EdgeToCliMessage. */
@@ -159,6 +161,7 @@ export function decodeEdgeToCliMessage(text: string): EdgeToCliMessage {
             type: 'limit_reached',
             meter: meter as UsageMeter | 'cap',
             resetsInMs: durationField(frame, 'resetsInMs'),
+            ...(frame.credit === true ? { credit: true as const } : {}),
         }
     }
     if (frame.type === 'metered_usage') {

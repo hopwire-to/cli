@@ -99,6 +99,8 @@ export type MeteringClaims =
           /** The monthly cap in minor units */
           capMinor: number
           price: Record<MeteredMeter, MeteredPrice>
+          /** The cap is what is left of a signup credit: nothing is billed, and no owner can raise it */
+          credit?: true
       }
 
 export const METERING_OFF: MeteringClaims = { v: 0, on: false }
@@ -141,6 +143,7 @@ export function decodeMeteringClaims(value: unknown): MeteringClaims | null {
         cur: record.cur,
         capMinor: record.capMinor,
         price: { requests: [price.requests[0], price.requests[1]], bytes: [price.bytes[0], price.bytes[1]] },
+        ...(record.credit === true ? { credit: true as const } : {}),
     }
 }
 
@@ -156,6 +159,8 @@ export interface MeteredSnapshot {
     costMinor: number
     capMinor: number
     capped: boolean
+    /** The cap is what is left of a signup credit, not a cap the owner set; absent otherwise */
+    credit?: true
 }
 
 /** Used and limit of one meter. */
@@ -204,6 +209,7 @@ export function decodeMeteredSnapshot(value: unknown): MeteredSnapshot | null {
         costMinor: record.costMinor,
         capMinor: record.capMinor,
         capped: record.capped,
+        ...(record.credit === true ? { credit: true as const } : {}),
     }
 }
 

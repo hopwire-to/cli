@@ -250,14 +250,23 @@ export function formatUsage(usage: UsageSnapshot): string {
         `${tunnels} of ${tunnelLimit} ${tunnelLimit === 1 ? 'tunnel' : 'tunnels'} online; resets at 00:00 UTC` +
         (usage.metered === undefined
             ? ''
-            : `; metered usage this month ${money(usage.metered.costMinor, usage.metered.currency)} of ` +
-              `${money(usage.metered.capMinor, usage.metered.currency)} cap${usage.metered.capped ? ' (reached)' : ''}`)
+            : usage.metered.credit === true
+              ? `; signup credit ${money(Math.max(0, usage.metered.capMinor - usage.metered.costMinor), usage.metered.currency)} ` +
+                `left for usage beyond the daily limits${usage.metered.capped ? ' (used up)' : ''}`
+              : `; metered usage this month ${money(usage.metered.costMinor, usage.metered.currency)} of ` +
+                `${money(usage.metered.capMinor, usage.metered.currency)} cap${usage.metered.capped ? ' (reached)' : ''}`)
     )
 }
 
 /** The line for metered usage that passed another tenth of its cap. */
 export function formatMeteredUsage(metered: MeteredSnapshot): string {
     const percent = metered.capMinor > 0 ? Math.floor((metered.costMinor * 100) / metered.capMinor) : 0
+    if (metered.credit === true) {
+        return (
+            `Credit       ${money(metered.costMinor, metered.currency)} of your signup credit paid for usage beyond ` +
+            `the daily limits; ${money(Math.max(0, metered.capMinor - metered.costMinor), metered.currency)} left, nothing is charged`
+        )
+    }
     return (
         `Metered      ${money(metered.costMinor, metered.currency)} of the ` +
         `${money(metered.capMinor, metered.currency)} cap used this month (${percent} %, VAT included)`
@@ -270,7 +279,13 @@ function money(minor: number, currency: string): string {
 }
 
 /** The line for a daily limit the organisation used up, or for the metered usage cap. */
-export function formatLimitReached(meter: UsageMeter | 'cap'): string {
+export function formatLimitReached(meter: UsageMeter | 'cap', credit = false): string {
+    if (meter === 'cap' && credit) {
+        return (
+            'Limit        Signup credit used up; beyond the daily limits public requests are answered 429, and the ' +
+            'daily limits come back at 00:00 UTC. Nothing is charged'
+        )
+    }
     if (meter === 'cap') {
         return (
             'Limit        Metered usage cap for this month reached; beyond the daily limits public requests are ' +

@@ -258,7 +258,7 @@ export function formatBridgeEvent(event: BridgeEvent): string {
         case 'disconnected':
             return `Edge         connection lost; the public URL is offline, next attempt in ${(event.retryInMs / 1000).toFixed(1)} s`
         case 'limit_reached':
-            return formatLimitReached(event.meter)
+            return formatLimitReached(event.meter, event.credit === true)
         case 'metered_usage':
             return formatMeteredUsage(event.metered)
     }

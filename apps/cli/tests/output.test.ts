@@ -143,6 +143,36 @@ describe('usage line', () => {
             'Limit        Metered usage cap for this month reached; beyond the daily limits public requests are answered 429, and the daily limits come back at 00:00 UTC'
         )
     })
+
+    it('names a signup credit instead of a cap', () => {
+        const metered = {
+            month: '2026-12',
+            currency: 'eur',
+            costMinor: 3,
+            capMinor: 500,
+            capped: false,
+            credit: true as const,
+        }
+        expect(
+            formatUsage({
+                plan: 'free',
+                day: '2026-12-10',
+                requests: [2_000, 2_000],
+                bytes: [512, 200_000_000],
+                inflightMs: [60_000, 1_200_000],
+                tunnels: [1, 1],
+                metered,
+            })
+        ).toBe(
+            'Usage        free plan, today (UTC): 2,000 of 2,000 requests, 512 B of 200 MB, 1 min of 20 min in flight, 1 of 1 tunnel online; resets at 00:00 UTC; signup credit EUR 4.97 left for usage beyond the daily limits'
+        )
+        expect(formatMeteredUsage({ ...metered, costMinor: 50 })).toBe(
+            'Credit       EUR 0.50 of your signup credit paid for usage beyond the daily limits; EUR 4.50 left, nothing is charged'
+        )
+        expect(formatLimitReached('cap', true)).toBe(
+            'Limit        Signup credit used up; beyond the daily limits public requests are answered 429, and the daily limits come back at 00:00 UTC. Nothing is charged'
+        )
+    })
 })
 
 describe('next steps of a tunnel', () => {
