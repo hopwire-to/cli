@@ -38,6 +38,8 @@ import type { TeamKeySource } from '../team-keys.js'
 import { formatBridgeEvent } from './http.js'
 
 export interface UpCommandOptions {
+    /** Signing secrets of webhooks by service name, for test webhooks sent through the tunnel (hopwire_send_webhook) */
+    webhookSecrets?: ReadonlyMap<string, readonly WebhookSecret[]>
     /** --force: stop the tunnel that holds the data directory (as Ctrl+C does) and take it */
     force?: boolean
     /** The validated hopwire.yaml */
@@ -136,6 +138,7 @@ export async function startUp(options: UpCommandOptions): Promise<RunningUp> {
     const stopped: string[] = []
     const serving = await startServing({
         services,
+        webhookSecrets: options.webhookSecrets,
         inspectPort: config.inspectorPort,
         dataDir: options.dataDir,
         force: options.force ?? false,

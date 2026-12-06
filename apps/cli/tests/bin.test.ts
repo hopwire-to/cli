@@ -53,7 +53,8 @@ describe('the built binary', { timeout: 30_000 }, () => {
         const { code, stdout, stderr } = await hopwire(context, '--help')
 
         expect(code).toBe(0)
-        expect(stdout.startsWith('Usage: hopwire <command>\n')).toBe(true)
+        // The first line names the docs after the usage
+        expect(stdout.startsWith('Usage: hopwire <command>   Guides and docs: https://hopwire.to/docs\n')).toBe(true)
         expect(stdout).toContain('  http <port>')
         expect(stdout).toContain('hopwire help --all')
         expect(stderr).toBe('')

@@ -18,6 +18,8 @@ interface OptionHelp {
 interface CommandHelp {
     /** What follows the name: <port>, [<exchange-id>] */
     args: string
+    /** A shorter form of args for the overview, whose first column is 21 characters wide */
+    overviewArgs?: string
     /** The line of the overview, and the first line of the command's own help */
     summary: string
     /** The options in the order a person needs them: the common ones first */
@@ -142,6 +144,31 @@ export const COMMANDS: Record<string, CommandHelp> = {
         ],
         docs: 'private-mode',
     },
+    send: {
+        args: '<provider> [<event>]',
+        overviewArgs: '<provider>',
+        summary: 'Send a test webhook as the provider would',
+        options: [
+            { flag: '--target <url>', what: 'Where it goes, with the path: 4041/webhooks/stripe or a URL' },
+            { flag: '--webhook-secret <provider>=<VARIABLE>', what: 'Sign it with the secret in that variable' },
+            { flag: '--body <file>', what: 'Send this file instead of a sample, for any provider' },
+        ],
+        examples: [
+            [
+                'hopwire send stripe invoice.paid --target 4041/webhooks/stripe',
+                'A sample through the tunnel, which records it',
+            ],
+            [
+                'hopwire send stripe invoice.paid --target 4041/hooks --webhook-secret stripe=STRIPE_SECRET',
+                'Signed as Stripe signs, with your secret',
+            ],
+            [
+                'hopwire send slack --body command.txt --target 4041/slack --webhook-secret slack=SLACK_SECRET',
+                'A body of your own, signed as Slack signs',
+            ],
+        ],
+        docs: 'cli-reference',
+    },
     fix: {
         args: '[<exchange-id>]',
         summary: 'Replay a failed request until it passes',
@@ -258,20 +285,22 @@ export const COMMANDS: Record<string, CommandHelp> = {
 const GROUPS: Array<{ title: string; rows: string[][] }> = [
     { title: 'Start', rows: [['http'], ['up'], ['init']] },
     { title: 'With your team', rows: [['watch'], ['connect']] },
-    { title: 'Test and debug', rows: [['fix'], ['snapshot'], ['verify'], ['chaos'], ['mcp']] },
+    { title: 'Test and debug', rows: [['send'], ['fix'], ['snapshot'], ['verify'], ['chaos'], ['mcp']] },
 ]
 
 const ACCOUNT = ['login', 'logout', 'profiles', 'use', 'id', 'rotate', 'doctor']
 
 /** hopwire, hopwire --help and hopwire help: every command on one screen. */
 export function overview(): string {
-    const lines = ['Usage: hopwire <command>', '']
+    const lines = [`Usage: hopwire <command>   Guides and docs: ${DOCS_URL}`, '']
     for (const group of GROUPS) {
         lines.push(group.title)
         for (const [name = ''] of group.rows) {
             const command = COMMANDS[name]
             if (command !== undefined) {
-                lines.push(`  ${`${name} ${command.args}`.trimEnd().padEnd(21)}${command.summary}`)
+                lines.push(
+                    `  ${`${name} ${command.overviewArgs ?? command.args}`.trimEnd().padEnd(21)}${command.summary}`
+                )
             }
         }
         lines.push('')
@@ -279,8 +308,7 @@ export function overview(): string {
     lines.push('Account and machine', `  ${ACCOUNT.join(', ')}`, '')
     lines.push(
         'hopwire <command> --help   The options of a command, with examples',
-        'hopwire help --all         Everything on one page',
-        `Guides                     ${DOCS_URL}`
+        'hopwire help --all         Everything on one page'
     )
     return lines.join('\n')
 }

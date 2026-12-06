@@ -508,7 +508,7 @@ p2p:
 | Required | no |
 | Default | none: no signature is checked |
 
-The signing secrets of the webhooks this service receives, each by the name of the environment variable that holds it. While `hopwire up` runs in a terminal, every request of that provider shows whether its signature is valid (✓), wrong (✗) or could not be checked (?), and Enter on the request says why. It is `--webhook-secret <provider>=<VARIABLE>` of `hopwire http`.
+The signing secrets of the webhooks this service receives, each by the name of the environment variable that holds it. While `hopwire up` runs in a terminal, every request of that provider shows whether its signature is valid (✓), wrong (✗) or could not be checked (?), and Enter on the request says why. A coding agent's test webhooks to this service (`hopwire_send_webhook`) are signed with it; the secret stays in the tunnel. It is `--webhook-secret <provider>=<VARIABLE>` of `hopwire http`.
 
 ```yaml
 services:

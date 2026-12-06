@@ -135,7 +135,7 @@ Without `--share` and `--public`, nothing but loopback is opened.
 | `--log <path>` | none | Follow a log file of the service, for example `storage/logs/laravel.log`, and show its new entries next to the traffic, linked to the requests they were written during. Nothing written before the start is read, and Hopwire never writes to the file. A `*` in the file name (not in a directory of the path) follows the newest matching file, for example `storage/logs/laravel-*.log`. Can be given several times. The entries stay on this machine unless `--share-logs`. See [Log files](#log-files) |
 | `--share-logs` | off | With `--share` and `--log` only: teammates who watch the log also see the new entries of the `--log` files (their coding agents only with `--allow-agents`). Logs often hold secrets and other people's data. Neither the edge nor the control plane ever sees them |
 | `--log-request-id` | off | With `--log` only: every request forwarded to the service carries the header `X-Hopwire-Exchange-Id`. A service that writes it into its log gets exact links when requests overlap. It changes what reaches the service, so it is off by default |
-| `--webhook-secret <provider>=<VARIABLE>` | none | Check the signatures of a provider's webhooks with the signing secret held in that environment variable, and show the result next to each request (see [Output](#output)). Providers: `stripe`, `github`, `gitlab`, `shopify`, `slack`, `svix`, `paddle`, `linear`. Can be given several times. The secret is never read from the command line and stays on this machine |
+| `--webhook-secret <provider>=<VARIABLE>` | none | Check the signatures of a provider's webhooks with the signing secret held in that environment variable, and show the result next to each request (see [Output](#output)); a coding agent's test webhooks (`hopwire_send_webhook`) are signed with it too. Providers: `stripe`, `github`, `gitlab`, `shopify`, `slack`, `svix`, `paddle`, `linear`. Can be given several times. The secret is never read from the command line and stays on this machine |
 
 Without `--subdomain`, a logged-in tunnel is served under the fixed URL of its organisation, the same on every start. With `HOPWIRE_DEV_TOKEN` the CLI makes up a random name instead, new on every start: `t-` followed by 12 characters.
 
@@ -721,6 +721,33 @@ hopwire watch 5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f -
 
 ---
 
+## hopwire send
+
+```text
+hopwire send <provider> [<event>] --target <url> [--webhook-secret <provider>=<VARIABLE>] [--body <file>]
+```
+
+Sends one webhook the way the provider would: its headers, a delivery id where the provider sends one, and with `--webhook-secret` its signature, made with your secret. It is for the first minutes of a webhook handler, before a provider has sent anything you could replay. Nothing goes to the provider or to our servers.
+
+- **`--target`** is where it goes, with the path of your handler: `4041/webhooks/stripe` (a port on `127.0.0.1`), or an http URL such as `http://127.0.0.1:4041/webhooks/stripe` or `http://app:3000/hooks` in CI. Point it at the entry point of a running tunnel (the `Forwarding` address of `hopwire http`) and the tunnel records the webhook like any other request: it is in the inspector, an agent can read it, and `hopwire fix` and replay work with it. Pointed at your service directly, nothing records it.
+- **`--webhook-secret <provider>=<VARIABLE>`** signs it with the secret in that environment variable, as for `verify`. Without it the webhook goes out unsigned, and the command says that a handler that checks signatures refuses it.
+- **Samples.** For these events Hopwire has a sample body: Stripe `payment_intent.succeeded`, `checkout.session.completed` and `invoice.paid`; GitHub `ping` and `push`; Shopify `orders/create`. A sample carries the fields a handler usually reads, not every field the provider sends, with new ids on every call (so a handler that drops duplicates takes each as new) and names that are plainly examples (`example.com`, `example-org`). The Stripe objects follow the current shape, where an invoice names its subscription under `parent.subscription_details`.
+- **`--body <file>`** sends the file instead, for any provider Hopwire signs: `stripe`, `github`, `gitlab`, `shopify`, `slack`, `svix`, `paddle`, `linear`. JSON goes as `application/json`, anything else as `application/x-www-form-urlencoded`, as Slack sends its commands. GitHub, GitLab and Shopify send the event in a header, so name it there too: `hopwire send github push --body push.json --target 4041/hooks`.
+
+```console
+$ hopwire send stripe invoice.paid --target 4041/webhooks/stripe --webhook-secret stripe=STRIPE_WEBHOOK_SECRET
+Sent         stripe invoice.paid to http://127.0.0.1:4041/webhooks/stripe, signed with the secret in STRIPE_WEBHOOK_SECRET
+Answer       200 in 18 ms
+```
+
+A coding agent sends the same webhooks with the tool `hopwire_send_webhook` of `hopwire mcp`, through the running tunnel, which signs them with the secret it was started with; see [Coding agents](./coding-agents.md#test-webhooks).
+
+An answer that is not 2xx is shown with the start of its body, and the command exits with code 1, so a script sees it:
+
+```text
+Answer       400 in 3 ms: { "error": "No signatures found matching the expected signature" }
+```
+
 ## Traffic tools: snapshot, verify, chaos, fix
 
 They work with the requests a tunnel recorded. `snapshot` and `fix` talk to a tunnel running on the same data directory, through its agent socket as `hopwire mcp` does, so start one with `hopwire http` or `hopwire up` first (not with `--no-agent`). `verify` and `chaos` only need the snapshot file and the address of your service, so they also run in CI. Nothing goes to our servers.
@@ -1035,7 +1062,7 @@ and the `Relay` line one of:
 hopwire mcp [--read-only] [--data-dir <path>]
 ```
 
-An MCP server over standard input and output, started by a coding agent (Claude Code, Cursor, Codex), not by you. It reaches a tunnel on the same data directory (every tunnel has the agent socket unless started with `--no-agent`) and offers the tools `hopwire_status`, `hopwire_list_exchanges`, `hopwire_get_exchange`, `hopwire_wait_for_exchange`, `hopwire_get_ws_messages`, `hopwire_get_logs` and `hopwire_replay` (seven; six with `--read-only`). It opens no network connection, never opens the traffic log itself and writes no file; its standard output carries MCP messages only. It ends when its input ends. Setup, the tools, the redaction and the error codes: [Coding agents](./coding-agents.md).
+An MCP server over standard input and output, started by a coding agent (Claude Code, Cursor, Codex), not by you. It reaches a tunnel on the same data directory (every tunnel has the agent socket unless started with `--no-agent`) and offers the tools `hopwire_status`, `hopwire_list_exchanges`, `hopwire_get_exchange`, `hopwire_wait_for_exchange`, `hopwire_get_ws_messages`, `hopwire_get_logs`, `hopwire_replay` and `hopwire_send_webhook` (eight; six with `--read-only`). It opens no network connection, never opens the traffic log itself and writes no file; its standard output carries MCP messages only. It ends when its input ends. Setup, the tools, the redaction and the error codes: [Coding agents](./coding-agents.md).
 
 ### Options
 
@@ -1109,7 +1136,7 @@ A shutdown that takes longer than 4 seconds is cut short with `Shutdown took too
 | Code | When |
 | --- | --- |
 | `0` | The command finished (`id`, `login`, `logout`, `--help`, `--version`), or a running command was stopped with one `SIGINT` or `SIGTERM` |
-| `1` | A failure: a port in use, a data directory in use, an unusable `hopwire.yaml`, a peer or log that could not be reached, a refused token, a missing `HOPWIRE_EDGE_URL`. Also when a public tunnel ended by itself (subdomain taken over, token no longer accepted, all tunnels of the plan online, closed after 24 hours without a request on Free), or when the shutdown itself failed |
+| `1` | A failure: a port in use, a data directory in use, an unusable `hopwire.yaml`, a peer or log that could not be reached, a refused token, a missing `HOPWIRE_EDGE_URL`. Also when a public tunnel ended by itself (subdomain taken over, token no longer accepted, all tunnels of the plan online, closed after 24 hours without a request on Free), or when the shutdown itself failed. Also when `verify`, `chaos` or `send` found a failure: an answer that differs, a round that failed, a webhook answered other than 2xx |
 | `2` | A wrong command line: unknown command or option, missing or malformed argument, options that cannot be combined. The message ends with `Run "hopwire --help" for usage.` |
 | `130` | A second `SIGINT` during shutdown |
 | `143` | A second `SIGTERM` during shutdown |

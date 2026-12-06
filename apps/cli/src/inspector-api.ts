@@ -23,6 +23,8 @@ import { summarize, type ExchangeSummary } from './agent/summary.js'
 import type { Interceptor } from './interceptor.js'
 import { InvalidBlockError, type ExchangeLog, type LogEntriesQuery, type LogEntriesSlice } from './log.js'
 import { WsReplays, recordedInMessages, type WsReplayTimings } from './ws-replay.js'
+import { buildWebhook, sendProblem } from './samples.js'
+import { isSignedProvider, type WebhookSecret } from './signature.js'
 
 /**
  * The inspector API: every route under /api, for the inspector on 127.0.0.1 and for the agent socket of a tunnel
@@ -204,6 +206,24 @@ export interface InspectorApiOptions {
     listBodyBudgetBytes?: number
     /** Gaps and linger of a WebSocket replay; a test passes short ones */
     webSocketReplayTimings?: WsReplayTimings
+    /** The services a test webhook can be sent to (POST /api/send); absent where there are none (hopwire watch) */
+    send?: SendTargets
+}
+
+/** The services of a tunnel as POST /api/send needs them. */
+export interface SendTargets {
+    /** The names of the services, in the order of the tunnel */
+    services(): string[]
+    /** The interceptor of a service, which records what it forwards */
+    through(service: string): Interceptor | null
+    /** The signing secrets the service was started with (--webhook-secret, services.<name>.webhooks) */
+    secrets(service: string): readonly WebhookSecret[]
+}
+
+/** The answer of POST /api/send: the recorded exchange, and the variable whose secret signed it, if one did. */
+export interface SentWebhook {
+    exchange: CapturedExchange
+    signedWith: string | null
 }
 
 export interface InspectorApi {
@@ -348,6 +368,9 @@ export function createInspectorApi(options: InspectorApiOptions): InspectorApi {
             } else if (route.length === 1 && first === 'log-entries') {
                 only(method, 'GET')
                 sendJson(res, 200, await logEntriesOf(options.sources, params))
+            } else if (route.length === 1 && first === 'send') {
+                only(method, 'POST')
+                sendJson(res, 200, await sendTestWebhook(options, req))
             } else if (first === 'replay' && second !== undefined && second !== '' && more.length === 0) {
                 only(method, 'POST')
                 sendJson(res, 200, await replay(options, replays, second, req, params))
@@ -770,6 +793,120 @@ async function replay(
         throw new ApiError(500, 'log_failed', 'The replay was sent but could not be written to the traffic log')
     }
     return exchange
+}
+
+/**
+ * `POST /api/send`: a test webhook as the provider would send it (hopwire send, the agent tool hopwire_send_webhook),
+ * sent through the interceptor of a service, so it is recorded like any request. It is signed with the secret the
+ * service was started with for that provider, which never leaves this process; without one it goes out unsigned.
+ * The body: `provider`, `path`, and optionally `event`, `service` (needed with several services) and `bodyBase64`.
+ */
+async function sendTestWebhook(options: InspectorApiOptions, req: http.IncomingMessage): Promise<SentWebhook> {
+    const request = await readJsonObject(req, 'send request')
+    const text = (name: string, required: boolean): string | null => {
+        const value = request[name]
+        if (value === undefined || value === null) {
+            if (required) {
+                throw new ApiError(400, 'invalid_request', `${name} is required`)
+            }
+            return null
+        }
+        if (typeof value !== 'string' || value === '') {
+            throw new ApiError(400, 'invalid_request', `${name} must be a text that is not empty`)
+        }
+        return value
+    }
+    for (const name of Object.keys(request)) {
+        if (!['provider', 'event', 'path', 'service', 'bodyBase64'].includes(name)) {
+            throw new ApiError(400, 'invalid_request', `${name} is not a field of a send request`)
+        }
+    }
+    const provider = text('provider', true) ?? ''
+    const event = text('event', false)
+    const requestPath = text('path', true) ?? ''
+    const bodyBase64 = text('bodyBase64', false)
+    if (bodyBase64 !== null && !/^[A-Za-z0-9+/]*={0,2}$/.test(bodyBase64)) {
+        throw new ApiError(400, 'invalid_request', 'bodyBase64 must be Base64')
+    }
+    const problem = sendProblem(provider, event, bodyBase64 !== null, {
+        command: 'hopwire_send_webhook',
+        body: 'a body of your own',
+    })
+    if (problem !== null || !isSignedProvider(provider)) {
+        throw new ApiError(400, 'invalid_request', problem ?? 'unknown provider')
+    }
+
+    const targets = options.send
+    const services = targets?.services() ?? []
+    if (targets === undefined || services.length === 0) {
+        throw new ApiError(409, 'no_send_target', 'This process has no service of its own to send a webhook to')
+    }
+    const named = text('service', false)
+    if (named === null && services.length > 1) {
+        throw new ApiError(400, 'invalid_request', `Name the service: ${services.join(', ')}`)
+    }
+    const service = named ?? services[0] ?? ''
+    const interceptor = services.includes(service) ? targets.through(service) : null
+    if (interceptor === null) {
+        throw new ApiError(
+            404,
+            'unknown_service',
+            `There is no service ${service}; the services are ${services.join(', ')}`
+        )
+    }
+
+    const secret = targets.secrets(service).find((entry) => entry.provider === provider)
+    const built = buildWebhook(
+        provider,
+        event,
+        bodyBase64 === null ? null : Buffer.from(bodyBase64, 'base64'),
+        secret,
+        Math.floor(Date.now() / 1000)
+    )
+    const headers = replayHeaders(built.headers, built.body)
+    assertSendable('POST', requestPath, headers)
+
+    const response = await interceptor.forward({
+        method: 'POST',
+        path: requestPath,
+        headers,
+        body: built.body.byteLength > 0 ? single(built.body) : null,
+        source: 'local',
+    })
+    // Reading the answer to the end is what puts the exchange into the log
+    for await (const chunk of response.body) {
+        void chunk
+    }
+    const exchange = await response.completed
+    if (exchange === null) {
+        throw new ApiError(500, 'log_failed', 'The webhook was sent but could not be written to the traffic log')
+    }
+    return { exchange, signedWith: secret?.variable ?? null }
+}
+
+/** A JSON object in the body of a request to the API, at most REPLAY_REQUEST_LIMIT_BYTES. */
+async function readJsonObject(req: http.IncomingMessage, what: string): Promise<Record<string, unknown>> {
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of req as AsyncIterable<Buffer>) {
+        size += chunk.byteLength
+        if (size <= REPLAY_REQUEST_LIMIT_BYTES) {
+            chunks.push(chunk)
+        }
+    }
+    if (size > REPLAY_REQUEST_LIMIT_BYTES) {
+        throw new ApiError(413, 'request_too_large', `The ${what} is too large`)
+    }
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    } catch {
+        throw new ApiError(400, 'invalid_json', `The ${what} is not valid JSON`)
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new ApiError(400, 'invalid_request', `The ${what} must be a JSON object`)
+    }
+    return parsed as Record<string, unknown>
 }
 
 async function readOverrides(req: http.IncomingMessage): Promise<ReplayOverrides> {

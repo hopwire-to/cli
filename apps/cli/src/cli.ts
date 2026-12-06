@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
@@ -26,6 +27,7 @@ import { chaos } from './commands/chaos.js'
 import { startFix, type RunningFix } from './commands/fix.js'
 import { snapshot } from './commands/snapshot.js'
 import { verify } from './commands/verify.js'
+import { checkSendArguments, parseSendTarget, sendWebhook } from './commands/send.js'
 import { parseTarget } from './traffic.js'
 import { ConfigError, isServiceName, loadConfig, type HopwireConfig } from './config.js'
 import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js'
@@ -105,6 +107,9 @@ Commands:
                               with a wrong and with an old signature; says whether your handler held
   hopwire fix [<exchange-id>] Replay a failed request through the running tunnel after every file change until
                               it passes (default: the newest that failed)
+  hopwire send <provider> [<event>]
+                              Send one webhook as the provider would, signed with your secret, to your service
+                              or a tunnel's entry point: a sample event, or a body of your own (--body)
 
 Options for http:
   --listen <port>        Loopback port of the entry point (default ${LOCAL_ENTRY_DEFAULT_PORT}, 0 picks a free one)
@@ -154,7 +159,8 @@ Options for http:
                          service that writes it into its log gets exact links when requests overlap
   --webhook-secret <provider>=<VARIABLE>
                          Checks the signatures of a provider's webhooks with the signing secret in that
-                         environment variable and shows the result next to each request; repeatable. Providers:
+                         environment variable and shows the result next to each request; a coding agent's test
+                         webhooks (hopwire_send_webhook) are signed with it. Repeatable. Providers:
                          ${SIGNED_PROVIDERS.join(', ')}
   --plain                Print lines, as a pipe gets them, instead of the full-screen view of a terminal
 
@@ -242,6 +248,16 @@ Options for verify and chaos:
                          since recorded signatures are too old for every provider; repeatable
   --strict               verify only: compare values too, not only the shape of JSON answers
   --ignore <field>       verify only: leave a field out, as a dotted path such as data.created; repeatable
+
+Options for send:
+  --target <url>         Where the webhook goes, with its path: http://127.0.0.1:4041/webhooks/stripe or
+                         4041/webhooks/stripe. The entry point of a running tunnel records it like any request
+  --webhook-secret <provider>=<VARIABLE>
+                         Sign it with the secret in that environment variable, as the provider would; without
+                         it the webhook goes out unsigned
+  --body <file>          Send this file instead of a sample, for any provider above; JSON goes as
+                         application/json, anything else as a form. Samples: stripe (payment_intent.succeeded,
+                         checkout.session.completed, invoice.paid), github (ping, push), shopify (orders/create)
 
 Options for fix:
   --watch <dir>          A folder whose changes start a new attempt (default the working directory);
@@ -351,6 +367,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     snapshot: ['since', 'last', 'service', 'path'],
     verify: ['target', 'webhook-secret', 'strict', 'ignore'],
     chaos: ['target', 'webhook-secret'],
+    send: ['target', 'webhook-secret', 'body'],
     fix: ['watch', 'webhook-secret'],
     doctor: ['network'],
 }
@@ -461,6 +478,44 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         } else {
             await chaos({ file: where, shown: file, target, secrets, print: io.print })
         }
+        return null
+    }
+
+    if (command === 'send') {
+        noMoreArguments(rest, 2, 'hopwire send <provider> [<event>]')
+        if (rest[0] === undefined) {
+            throw new UsageError(
+                'hopwire send needs a provider and an event, for example hopwire send stripe invoice.paid --target 4041/webhooks/stripe'
+            )
+        }
+        const provider = checkSendArguments(rest[0], rest[1] ?? null, values.body !== undefined)
+        const target = values.target === undefined ? null : parseSendTarget(values.target)
+        if (target === null) {
+            throw new UsageError(
+                'hopwire send needs --target <url>: where the webhook goes, with its path, such as http://127.0.0.1:4041/webhooks/stripe or 4041/webhooks/stripe'
+            )
+        }
+        const secrets = parseWebhookSecrets(values['webhook-secret'], io.env)
+        const other = secrets.find((entry) => entry.provider !== provider)
+        if (other !== undefined) {
+            throw new UsageError(`--webhook-secret names ${other.provider}, but the webhook is from ${provider}`)
+        }
+        let body: Buffer | null = null
+        if (values.body !== undefined) {
+            try {
+                body = await readFile(path.resolve(io.cwd ?? process.cwd(), values.body))
+            } catch (error) {
+                throw new HopwireError(`${values.body} cannot be read (${errorCode(error) ?? 'unknown error'})`)
+            }
+        }
+        await sendWebhook({
+            provider,
+            event: rest[1] ?? null,
+            target,
+            body,
+            secret: secrets[0],
+            print: io.print,
+        })
         return null
     }
 
@@ -643,6 +698,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         )
         const update = createUpdateNotice(readVersion())
         const running = await startUp({
+            webhookSecrets,
             force: values.force ?? false,
             config,
             configFile: file,
@@ -757,6 +813,7 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
     const webhookSecrets = new Map([[values.name ?? 'default', parseWebhookSecrets(values['webhook-secret'], io.env)]])
     const update = createUpdateNotice(readVersion())
     const running = await startHttpTunnel({
+        webhookSecrets,
         force: values.force ?? false,
         port,
         listenPort: parsePort(values.listen ?? String(LOCAL_ENTRY_DEFAULT_PORT), '--listen', 0),
@@ -1108,6 +1165,7 @@ function parse(argv: string[]) {
                 ignore: { type: 'string', multiple: true },
                 watch: { type: 'string', multiple: true },
                 'read-only': { type: 'boolean' },
+                body: { type: 'string' },
                 api: { type: 'string' },
                 token: { type: 'boolean' },
                 'no-browser': { type: 'boolean' },

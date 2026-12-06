@@ -49,6 +49,8 @@ export interface HttpCommandOptions {
     inspectPort: number | null
     dataDir: string
     serviceName: string
+    /** Signing secrets of webhooks by service name, for test webhooks sent through the tunnel (hopwire_send_webhook) */
+    webhookSecrets?: ReadonlyMap<string, readonly WebhookSecret[]>
     print: (line: string) => void
     /** Shows an exchange as a row of the terminal; undefined prints the plain line */
     exchange?: ExchangeSink
@@ -126,6 +128,7 @@ export async function startHttpTunnel(options: HttpCommandOptions): Promise<Runn
     // The line about a tunnel --force stopped follows the startup lines: the mode stays the first line
     const stopped: string[] = []
     const serving = await startServing({
+        webhookSecrets: options.webhookSecrets,
         services: [
             {
                 name: options.serviceName,

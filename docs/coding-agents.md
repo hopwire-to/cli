@@ -78,7 +78,7 @@ You do not start `hopwire mcp` yourself: the agent does. Started by hand on a te
 
 **After you update the CLI** (`npm install -g hopwire@latest`), restart your agent, or reconnect its Hopwire MCP server if the agent offers that. A running `hopwire mcp` keeps the version it was started with until its agent starts it again, and most of what the tools return (the redaction of headers and bodies, the error summary) is built in `hopwire mcp`, not in the tunnel. Restart running tunnels as well, so they run the new version too.
 
-For an agent that may only read, register `hopwire mcp --read-only`: it has no replay tool. `hopwire mcp` offers seven tools, six with `--read-only`.
+For an agent that may only read, register `hopwire mcp --read-only`: it has neither the replay tool nor the one that sends a test webhook. `hopwire mcp` offers eight tools, six with `--read-only`.
 
 ### A teammate's log
 
@@ -114,6 +114,7 @@ Commit the agent's project config next to `hopwire.yaml`, and every developer of
 | `hopwire_get_ws_messages` | The recorded messages of one WebSocket, by the `id` of its handshake: both directions in order with the time since the 101, paged by `offset` and `limit` (default 20, at most 100), filtered by `direction` (`in`, `out`, `both`) and `contains` (text only, matched against the redacted text). A text message that is JSON or form data has fields such as `password` or `token` redacted; other text is shown as sent and is not redacted, and a binary message is its size and SHA-256 only. `close` says how the WebSocket ended. `hopwire_get_exchange` of a handshake gives the first 10 messages and the count |
 | `hopwire_get_logs` | Entries of the local service's own log files, followed with `--log` or `logs:` in `hopwire.yaml`. With `exchangeId`: the entries linked to that exchange. Without it: the newest entries, oldest first, filtered by `since` (ISO time, or `15m`, `2h`, `1d`), `source` (the name of the file, for example `laravel`), `level` (`error`, `warning`, `info`, `debug`) and `contains` (matched against the redacted text), `limit` (1 to 200, default 20). Each entry is shown up to `maxChars` (default 4000, at most 16384) and says whether it is `ambiguous`. Read-only, so it stays with `--read-only`. See [Log entries](#log-entries) |
 | `hopwire_replay` | Sends a captured request again to the tunnel's local service and returns the new response. Optional `edit`: `method`, `path`, `setHeaders`, `removeHeaders`, and one of `body` (text), `bodyBase64` or `jsonSet` (RFC 6901 pointers into the stored JSON body, for example `{"pointer": "/data/object/amount", "value": 250}`) |
+| `hopwire_send_webhook` | Sends one test webhook, as the provider would send it, to a service of the running tunnel, which records it like any request, and returns the response. `provider` and `path` (the path of the handler); `event` for a sample (Stripe `payment_intent.succeeded`, `checkout.session.completed`, `invoice.paid`; GitHub `ping`, `push`; Shopify `orders/create`), or `body` (text) for any other event or provider, with `event` too for GitHub, GitLab and Shopify; `service` with several services. See [Test webhooks](#test-webhooks) |
 
 ### Replay
 
@@ -124,6 +125,14 @@ Commit the agent's project config next to `hopwire.yaml`, and every developer of
 - Agents ask before they replay: the tool is marked as one that changes things. One replay runs at a time (`replay_busy`) and at most 30 a minute (`replay_rate_limited`).
 - A WebSocket handshake is replayed as a new WebSocket that sends the recorded client messages with their gaps, stays open 5 s and closes; the result is the new handshake, and `hopwire_get_ws_messages` on its id shows what the service answered. Its `edit` takes only `path`, `setHeaders` and `removeHeaders`. A WebSocket whose client message was cut at 64 KiB cannot be replayed by the agent (`message_truncated`); use Edit & Replay in the inspector.
 - A request whose body was cut at the 2 MB capture limit cannot be replayed unless the edit gives the whole body.
+
+### Test webhooks
+
+- `hopwire_send_webhook` is the agent's form of [`hopwire send`](./cli-reference.md#hopwire-send): for a handler that no provider has called yet, so there is nothing to replay.
+- It goes to a service of the running tunnel and nowhere else: not to the provider, not to our servers. The tunnel records it with source `local`, so `hopwire_get_exchange` and `hopwire_replay` work with it.
+- The tunnel signs it with the secret it was started with for that provider: `--webhook-secret stripe=STRIPE_WEBHOOK_SECRET` on `hopwire http`, `webhooks:` of the service in `hopwire.yaml`. The secret stays in the tunnel; the result names only its variable in `signedWith`. Without one the webhook goes out unsigned (`signedWith: null`), and a handler that checks signatures refuses it.
+- It runs the handler like a replay, with the same side effects, so agents ask before they send. It shares the limits of replays: one at a time, at most 30 a minute together.
+- `--read-only` leaves it out.
 
 ### Error pages
 

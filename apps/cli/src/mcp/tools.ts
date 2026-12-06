@@ -15,7 +15,9 @@ import {
 } from '@hopwire/protocol'
 import { REDACTION_MARKER, isRedactedHeader, redactHeaders } from '../agent/redact.js'
 import { summarize, type ExchangeSummary } from '../agent/summary.js'
-import type { SummaryPage } from '../inspector-api.js'
+import type { SentWebhook, SummaryPage } from '../inspector-api.js'
+import { SAMPLE_EVENTS } from '../samples.js'
+import { SIGNED_PROVIDERS } from '../signature.js'
 import { printable } from '../output.js'
 import { contentEncoding, decodedBytes, encode, showBody, shownText, type ShownBody } from './body.js'
 import { START_HINT, ToolError, type AgentClient, type ApiAnswer } from './client.js'
@@ -394,6 +396,8 @@ function apiFailure(answer: ApiAnswer): ToolError {
         message_truncated:
             'A client message was cut at the 64 KiB capture limit; such a WebSocket can only be replayed with Edit & Replay in the inspector.',
         no_replay_target: START_HINT,
+        no_send_target: START_HINT,
+        unknown_service: 'hopwire_status lists the services of the tunnel.',
         unknown_exchange:
             'List the exchanges again with hopwire_list_exchanges; the id may be of another data directory.',
     }
@@ -1185,6 +1189,102 @@ const replayTool: ToolDefinition = {
     },
 }
 
+/** Longest body of one's own a test webhook takes, in characters: the capture limit of the log. */
+const MAX_SEND_BODY_CHARS = 2 * 1024 * 1024
+
+const SAMPLES_TEXT = Object.entries(SAMPLE_EVENTS)
+    .map(([provider, events]) => `${provider}: ${events.join(', ')}`)
+    .join('; ')
+
+const sendTool: ToolDefinition = {
+    name: 'hopwire_send_webhook',
+    title: 'Send a test webhook',
+    description: `Sends one test webhook, as the provider would send it, to a service of the running tunnel (and nowhere else: not to the provider, not to Hopwire), and returns the response; it is recorded like any request, so hopwire_get_exchange and hopwire_replay work with it. The tunnel signs it with the secret it was started with for that provider (hopwire http --webhook-secret, services.<name>.webhooks in hopwire.yaml). You never see the secret: signedWith names only its environment variable, or is null when the tunnel has none, and then a handler that checks signatures refuses the webhook. path is the path of the handler, starting with /. Sample events: ${SAMPLES_TEXT}; a sample carries the fields a handler usually reads, with new ids every time. For any other event or provider, pass body: the text the provider would send (JSON, or a form as Slack sends commands); github, gitlab and shopify need event as well, since they send it in a header. With several services name one in service (hopwire_status lists them). The request is real: it runs the handler, with its database writes, mails and test charges, so ask the developer before you send. At most ${REPLAYS_PER_MINUTE} replays and test webhooks a minute. ${NOTE}`,
+    inputSchema: schema(
+        {
+            provider: { type: 'string', enum: [...SIGNED_PROVIDERS] },
+            event: { type: 'string', description: 'The event: a sample event, or the event of your own body' },
+            path: { type: 'string', description: 'Path of the handler, starting with /, query string included' },
+            service: { type: 'string', description: 'With several services: the one to send to' },
+            body: { type: 'string', description: 'A body of your own as text, sent as UTF-8, instead of a sample' },
+            responseBodyChars: {
+                type: 'integer',
+                minimum: 1,
+                maximum: MAX_BODY_CHARS,
+                default: DEFAULT_RESPONSE_BODY_CHARS,
+            },
+        },
+        ['provider', 'path']
+    ),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    async call(args, context) {
+        allowOnly(args, ['provider', 'event', 'path', 'service', 'body', 'responseBodyChars'])
+        const provider = optionalString(args, 'provider', 32)
+        const requestPath = optionalString(args, 'path', 8192)
+        if (provider === undefined || requestPath === undefined || !requestPath.startsWith('/')) {
+            throw invalid('provider and path are required; path starts with /')
+        }
+        const event = optionalString(args, 'event', 128)
+        const service = optionalString(args, 'service', 255)
+        const body = optionalString(args, 'body', MAX_SEND_BODY_CHARS)
+        const chars = optionalInteger(args, 'responseBodyChars', 1, MAX_BODY_CHARS) ?? DEFAULT_RESPONSE_BODY_CHARS
+
+        // The same guard as replays: a test webhook runs the handler just as a replay does
+        const now = context.now ?? Date.now
+        if (replayGuard.busy) {
+            throw new ToolError(
+                'replay_busy',
+                'A replay or another test webhook is still running.',
+                'Wait for its result, then send again.'
+            )
+        }
+        replayGuard.recent = replayGuard.recent.filter((time) => now() - time < 60_000)
+        if (replayGuard.recent.length >= REPLAYS_PER_MINUTE) {
+            throw new ToolError(
+                'replay_rate_limited',
+                `At most ${REPLAYS_PER_MINUTE} replays and test webhooks a minute.`,
+                'Wait a minute before the next one.'
+            )
+        }
+        replayGuard.busy = true
+        try {
+            replayGuard.recent.push(now())
+            const answer = await context.client.request(
+                'POST',
+                '/api/send',
+                {
+                    provider,
+                    path: requestPath,
+                    ...(event === undefined ? {} : { event }),
+                    ...(service === undefined ? {} : { service }),
+                    ...(body === undefined ? {} : { bodyBase64: Buffer.from(body, 'utf8').toString('base64') }),
+                },
+                context.signal
+            )
+            if (answer.status !== 200) {
+                throw apiFailure(answer)
+            }
+            const { exchange, signedWith } = answer.body as SentWebhook
+            const stored = await record(context, exchange.id).catch(() => ({
+                index: -1,
+                origin: 'own' as const,
+                exchange,
+            }))
+            return {
+                sent: show(summarize(stored)),
+                signedWith,
+                response: {
+                    status: exchange.response.status,
+                    headers: shownHeaders(exchange.response.headers),
+                    body: showBody(exchange.response, 0, chars),
+                },
+            }
+        } finally {
+            replayGuard.busy = false
+        }
+    },
+}
+
 export const TOOLS: readonly ToolDefinition[] = [
     statusTool,
     listTool,
@@ -1193,9 +1293,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     wsMessagesTool,
     logsTool,
     replayTool,
+    sendTool,
 ]
 
-/** The tools offered: --read-only leaves out the one that changes state. */
+/** The tools that send a request to the service: --read-only leaves them out. */
+const SENDING_TOOLS: ReadonlySet<string> = new Set(['hopwire_replay', 'hopwire_send_webhook'])
+
+/** The tools offered: --read-only leaves out the ones that change state. */
 export function offeredTools(readOnly: boolean): ToolDefinition[] {
-    return TOOLS.filter((tool) => !readOnly || tool.name !== 'hopwire_replay')
+    return TOOLS.filter((tool) => !readOnly || !SENDING_TOOLS.has(tool.name))
 }

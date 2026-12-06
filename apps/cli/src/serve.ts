@@ -9,6 +9,7 @@ import { HopwireError, errorCode, listenError } from './errors.js'
 import { loadOrCreateConnectSecret, loadOrCreateIdentity } from './identity.js'
 import { startAgentSocket } from './agent-socket.js'
 import { createInspectorApi, withLocalLogs } from './inspector-api.js'
+import type { WebhookSecret } from './signature.js'
 import { startInspectorServer } from './inspector-server.js'
 import { createInterceptor, type Interceptor } from './interceptor.js'
 import { openOwnLog } from './data-dir-holder.js'
@@ -75,6 +76,8 @@ export interface ServiceOptions {
 
 export interface ServeOptions {
     services: readonly ServiceOptions[]
+    /** Signing secrets of webhooks by service name: a test webhook sent through POST /api/send is signed with them */
+    webhookSecrets?: ReadonlyMap<string, readonly WebhookSecret[]>
     /** Loopback port of the inspector (0 picks a free one), or null to run without it */
     inspectPort: number | null
     dataDir: string
@@ -458,6 +461,12 @@ export async function startServing(options: ServeOptions): Promise<Serving> {
                 status: () => status,
                 // A replay goes to the local target of the exchange's service
                 replayThrough: (exchange) => interceptors.get(exchange.serviceName) ?? null,
+                // A test webhook too, signed with the secrets the service was started with; they stay in this process
+                send: {
+                    services: () => services.map((service) => service.name),
+                    through: (name) => interceptors.get(name) ?? null,
+                    secrets: (name) => options.webhookSecrets?.get(name) ?? [],
+                },
             })
             // Registered before the listeners, so it is closed after them
             supervisor.add('servers', async () => api.close())

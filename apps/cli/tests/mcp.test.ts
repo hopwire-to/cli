@@ -6,10 +6,11 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ExchangeRecord } from '@hopwire/protocol'
+import type { CapturedExchange, ExchangeRecord } from '@hopwire/protocol'
 import { startHttpTunnel, type RunningTunnel } from '../src/commands/http.js'
 import { startMcp, type RunningMcp } from '../src/commands/mcp.js'
 import { NOTE, applyEdit, parseSince, resetReplayGuard, setPointer } from '../src/mcp/tools.js'
+import { checkSignature, type WebhookSecret } from '../src/signature.js'
 import { close, listen, openEventStream } from './helpers.js'
 
 interface Seen {
@@ -140,9 +141,13 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
     let tunnel: RunningTunnel | null
     let client: TestClient
 
-    async function startTunnel(logs: Array<{ path: string; name: string }> = []): Promise<RunningTunnel> {
+    async function startTunnel(
+        logs: Array<{ path: string; name: string }> = [],
+        webhookSecrets?: ReadonlyMap<string, readonly WebhookSecret[]>
+    ): Promise<RunningTunnel> {
         tunnel = await startHttpTunnel({
             logs,
+            webhookSecrets,
             port,
             listenPort: 0,
             inspectPort: 0,
@@ -211,7 +216,7 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
         await rm(dir, { recursive: true, force: true })
     })
 
-    it('lists seven tools, six with --read-only, and marks replay destructive', async () => {
+    it('lists eight tools, six with --read-only, and marks replay and the test webhook destructive', async () => {
         const tools = ((await client.request('tools/list')).result as { tools: Array<Record<string, unknown>> }).tools
         expect(tools.map((tool) => tool.name)).toEqual([
             'hopwire_status',
@@ -221,8 +226,10 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
             'hopwire_get_ws_messages',
             'hopwire_get_logs',
             'hopwire_replay',
+            'hopwire_send_webhook',
         ])
         expect(tools[6]?.annotations).toMatchObject({ destructiveHint: true, readOnlyHint: false })
+        expect(tools[7]?.annotations).toMatchObject({ destructiveHint: true, readOnlyHint: false })
         for (const tool of tools) {
             expect(tool.description).toContain(NOTE)
             expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false })
@@ -231,10 +238,103 @@ describe('hopwire mcp against hopwire http --agent', { timeout: 60_000 }, () => 
         const readOnly = new TestClient(dir, true)
         const listed = ((await readOnly.request('tools/list')).result as { tools: Array<{ name: string }> }).tools
         expect(listed.map((tool) => tool.name)).not.toContain('hopwire_replay')
+        expect(listed.map((tool) => tool.name)).not.toContain('hopwire_send_webhook')
         expect(listed).toHaveLength(6)
+        const notSent = await readOnly.request('tools/call', {
+            name: 'hopwire_send_webhook',
+            arguments: { provider: 'stripe', event: 'invoice.paid', path: '/hooks/stripe' },
+        })
+        expect(notSent.error).toMatchObject({ code: -32602 })
         const refused = await readOnly.request('tools/call', { name: 'hopwire_replay', arguments: { id: 'x' } })
         expect(refused.error).toMatchObject({ code: -32602 })
         await readOnly.mcp.close()
+    })
+
+    it('sends a test webhook through the tunnel, signed with its secret, which the agent never sees', async () => {
+        const secret: WebhookSecret = {
+            provider: 'stripe',
+            secret: 'whsec_test_EXAMPLE',
+            variable: 'STRIPE_WEBHOOK_SECRET',
+        }
+        await startTunnel([], new Map([['api', [secret]]]))
+        service.fix()
+
+        const result = await client.call('hopwire_send_webhook', {
+            provider: 'stripe',
+            event: 'invoice.paid',
+            path: '/hooks/stripe?test=1',
+        })
+
+        expect(result.isError).toBe(false)
+        expect(result.data).toMatchObject({
+            sent: { source: 'local', status: 200 },
+            signedWith: 'STRIPE_WEBHOOK_SECRET',
+            response: { status: 200, body: { kind: 'text' } },
+        })
+        expect(JSON.stringify(result.data)).not.toContain('whsec_test_EXAMPLE')
+        const received = service.seen.at(-1)
+        expect(received?.path).toBe('/hooks/stripe?test=1')
+        expect(JSON.parse(received?.body.toString() ?? '{}')).toMatchObject({ type: 'invoice.paid', object: 'event' })
+        const exchange: CapturedExchange = {
+            id: 'x',
+            timestamp: Date.now(),
+            serviceName: 'api',
+            source: 'local',
+            request: {
+                method: 'POST',
+                path: received?.path ?? '',
+                headers: Object.entries(received?.headers ?? {}).map(([name, value]) => [name, String(value)]),
+                bodyBase64: received?.body.toString('base64') ?? '',
+                bodyTruncated: false,
+            },
+            response: { status: 0, headers: [], bodyBase64: '', bodyTruncated: false, durationMs: 0 },
+        }
+        expect(checkSignature(exchange, [secret])?.result).toBe('valid')
+        // It is in the log like any request
+        await waitLogged(1)
+        const listed = (await client.call('hopwire_list_exchanges', { limit: 5 })).data.exchanges as Array<{
+            path: string
+        }>
+        expect(listed.map((entry) => entry.path)).toContain('/hooks/stripe?test=1')
+    })
+
+    it('sends unsigned without a secret, and a body of its own for any provider', async () => {
+        await startTunnel()
+
+        const unsigned = await client.call('hopwire_send_webhook', {
+            provider: 'stripe',
+            event: 'payment_intent.succeeded',
+            path: '/plain',
+        })
+        expect(unsigned.data).toMatchObject({ signedWith: null, response: { status: 200 } })
+        expect(service.seen.at(-1)?.headers['stripe-signature']).toBeUndefined()
+
+        const own = await client.call('hopwire_send_webhook', {
+            provider: 'github',
+            event: 'issues',
+            path: '/plain',
+            body: '{"action":"opened"}',
+        })
+        expect(own.data).toMatchObject({ signedWith: null, response: { status: 200 } })
+        expect(service.seen.at(-1)?.headers['x-github-event']).toBe('issues')
+        expect(service.seen.at(-1)?.body.toString()).toBe('{"action":"opened"}')
+    })
+
+    it.each([
+        [{ provider: 'stripe', event: 'charge.refunded', path: '/x' }, 'an event it has a sample of'],
+        [{ provider: 'github', path: '/x', body: '{}' }, 'needs the event too, since github sends it in a header'],
+        [{ provider: 'gitlab', event: 'Push Hook', path: '/x' }, 'has no sample events of gitlab'],
+        [{ provider: 'stripe', event: 'invoice.paid', path: '/x', service: 'web' }, 'There is no service web'],
+        [{ provider: 'stripe', event: 'invoice.paid', path: 'x' }, 'path starts with /'],
+    ])('refuses %j and sends nothing', async (args, message) => {
+        await startTunnel()
+        const before = service.seen.length
+
+        const refused = await client.call('hopwire_send_webhook', args)
+
+        expect(refused.isError).toBe(true)
+        expect(String(refused.data.message)).toContain(message)
+        expect(service.seen).toHaveLength(before)
     })
 
     it('negotiates the protocol version and answers ping, unknown methods and bad JSON', async () => {
