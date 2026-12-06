@@ -609,8 +609,15 @@ describe('the full-screen view', () => {
 
         view.key('3')
         const toolsText = view.text().join('\n')
+        expect(toolsText).toContain(
+            'Send a test webhook     Sends a Stripe, GitHub or Shopify sample through this tunnel'
+        )
         expect(toolsText).toContain('Fix a failed request    Replays it after every file change until it passes')
-        expect(toolsText).toContain('hopwire fix --data-dir /tmp/x')
+        expect(toolsText).toContain(
+            `hopwire send stripe invoice.paid --target ${INFO.services[0]?.url ?? ''}/webhooks/stripe`
+        )
+        view.key('down')
+        expect(view.text().join('\n')).toContain('hopwire fix --data-dir /tmp/x')
         view.key('down', 'down')
         expect(view.text().join('\n')).toContain('hopwire verify hooks.snapshot.json --target http://127.0.0.1:3000')
         view.key('enter')

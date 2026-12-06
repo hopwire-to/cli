@@ -140,7 +140,14 @@ function serviceOrigin(state: State): string {
 export function tools(state: State): Tool[] {
     const target = serviceOrigin(state)
     const args = state.extraArgs
+    // A test webhook goes to the entry point, so this tunnel records it; the path is the handler's, an example here
+    const entry = state.info.services[0]?.url ?? target
     return [
+        {
+            title: 'Send a test webhook',
+            what: 'Sends a Stripe, GitHub or Shopify sample through this tunnel',
+            command: `hopwire send stripe invoice.paid --target ${entry}/webhooks/stripe`,
+        },
         {
             title: 'Fix a failed request',
             what: 'Replays it after every file change until it passes',
