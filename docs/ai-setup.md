@@ -102,6 +102,10 @@ The defaults: entry point `127.0.0.1:4041`, inspector `127.0.0.1:4040`, data dir
 
 5. Check it works: send one request to the entry point and open the inspector address the tunnel printed. With the MCP server registered, the tool `hopwire_status` says whether a tunnel is running.
 
+## The agent skill
+
+`hopwire skill install` places a short text where the developer's coding agent reads it, so the agent knows when to use the tools of `hopwire mcp` and where to ask (for Claude Code in `~/.claude/skills`, or with `--agents-md` in `./AGENTS.md`). Suggest it once the MCP server is registered; it writes into the developer's home directory or project, so ask first. The text itself is at `https://hopwire.to/skill.md`.
+
 ## Rules for the assistant
 
 Follow these while explaining or setting up Hopwire:

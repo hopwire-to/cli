@@ -173,6 +173,11 @@ export function tools(state: State): Tool[] {
             what: 'Lets your coding agent read and replay this traffic',
             command: 'claude mcp add hopwire -- hopwire mcp',
         },
+        {
+            title: 'Agent skill',
+            what: 'Tells your coding agent when to use these tools',
+            command: 'hopwire skill install',
+        },
     ]
 }
 

@@ -16,7 +16,7 @@ import { promptLine, type PromptInput } from '../src/prompt.js'
 import { apiToken } from './control-plane.js'
 
 /** The last line of every hopwire init: how a coding agent gets to the traffic (the command itself is in help.ts). */
-const AGENT_LINE = `Agent        ${AGENT_SETUP_COMMAND} lets your coding agent read and replay the traffic; other agents: https://hopwire.to/docs/coding-agents`
+const AGENT_LINE = `Agent        ${AGENT_SETUP_COMMAND} lets your coding agent read and replay the traffic, hopwire skill install tells it when; other agents: https://hopwire.to/docs/coding-agents`
 
 /** A terminal for the real promptLine: each question is answered with the next scripted line. */
 class ScriptedTerminal extends EventEmitter implements PromptInput {

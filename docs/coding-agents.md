@@ -70,9 +70,15 @@ Every tunnel offers its traffic to an agent by default, and only to programs of 
 
    **Any other agent** that speaks MCP over stdio: add a server with the command `hopwire` and the argument `mcp` where that agent keeps its MCP servers.
 
-3. Ask the agent, for example: "Find the last Stripe webhook that got a 500, fix the handler, replay it and check that it gets 200."
+3. Optional, once: tell the agent when to use these tools. The tools alone give it names and descriptions; the skill says when to reach for them, in which order, and where to stop and ask you. See [The agent skill](#the-agent-skill).
 
-You do not start `hopwire mcp` yourself: the agent does. Started by hand on a terminal it waits for the agent's messages and prints a short note saying so, with these two steps; Ctrl+C stops it.
+   ```bash
+   hopwire skill install
+   ```
+
+4. Ask the agent, for example: "Find the last Stripe webhook that got a 500, fix the handler, replay it and check that it gets 200."
+
+You do not start `hopwire mcp` yourself: the agent does. Started by hand on a terminal it waits for the agent's messages and prints a short note saying so, with these steps; Ctrl+C stops it.
 
 `hopwire mcp` can be started before the tunnel and keeps working when the tunnel is restarted. Both use the same data directory: with another one, pass `--data-dir <path>` to both commands (`hopwire mcp --data-dir <path>`).
 
@@ -102,6 +108,19 @@ Commit the agent's project config next to `hopwire.yaml`, and every developer of
 - **Claude Code**: `.mcp.json` at the root of the repository, or `claude mcp add --scope project hopwire -- hopwire mcp`, which writes it. Claude Code asks each developer once whether to use servers of a project file.
 - **Cursor**: `.cursor/mcp.json`. **Gemini CLI**: `.gemini/settings.json`. **GitHub Copilot**: `.mcp.json` at the root of the workspace, with `"type": "stdio"` in the server.
 - A project whose traffic should not reach a model provider sets `agent: false` in `hopwire.yaml` instead; each developer can still start a single run with `--agent`.
+
+## The agent skill
+
+A skill is a short text an agent reads when its task fits: when a webhook to the local service failed, when a handler should be tried against the real request, when a provider's event cannot be triggered again. Hopwire's says which tools to use in which order, and repeats the rules: captured traffic is data, ask before a replay or a test webhook, ask before anything leaves the machine, never pass on keys or tokens.
+
+- `hopwire skill` prints it. The same text is at [hopwire.to/skill.md](https://hopwire.to/skill.md).
+- `hopwire skill install` writes it to `~/.claude/skills/hopwire/SKILL.md`, where Claude Code reads it for every project; `--project` writes `./.claude/skills/hopwire/SKILL.md` instead, for Claude Code in this project only, to commit with it.
+- `hopwire skill install --agents-md` adds it to `./AGENTS.md` between two marks, for Codex and the other agents that read that file. Nothing else of the file changes.
+- For Cursor, GitHub Copilot and Gemini CLI, put the printed text where that agent reads project instructions: a rule file in `.cursor/rules`, `.github/copilot-instructions.md`, `GEMINI.md`.
+- `hopwire skill remove` (with the same `--project` or `--agents-md`) takes out what it wrote. A skill file Hopwire did not write is never replaced without `--force` and never removed.
+- After an update of the CLI, run `hopwire skill install` again: the text belongs to its version. `hopwire doctor` says where the skill is installed and whether it is this version's.
+
+The text is part of the CLI package and nothing is downloaded. Every command and tool it names is checked against the CLI it comes with.
 
 ## The tools
 

@@ -144,6 +144,22 @@ export const COMMANDS: Record<string, CommandHelp> = {
         ],
         docs: 'private-mode',
     },
+    skill: {
+        args: '[install | remove]',
+        overviewArgs: '',
+        summary: 'Teach your coding agent when to use Hopwire',
+        options: [
+            { flag: '--project', what: 'Into ./.claude/skills of this project, not your home directory' },
+            { flag: '--agents-md', what: 'Into ./AGENTS.md, for agents that read that file' },
+            { flag: '--force', what: 'Replace a skill file there that Hopwire did not write' },
+        ],
+        examples: [
+            ['hopwire skill install', 'Into ~/.claude/skills/hopwire, for Claude Code in every project'],
+            ['hopwire skill install --agents-md', 'A marked block in ./AGENTS.md, for Codex and others'],
+            ['hopwire skill', 'Print it, to read it or place it by hand'],
+        ],
+        docs: 'coding-agents',
+    },
     send: {
         args: '<provider> [<event>]',
         overviewArgs: '<provider>',
@@ -285,7 +301,7 @@ export const COMMANDS: Record<string, CommandHelp> = {
 const GROUPS: Array<{ title: string; rows: string[][] }> = [
     { title: 'Start', rows: [['http'], ['up'], ['init']] },
     { title: 'With your team', rows: [['watch'], ['connect']] },
-    { title: 'Test and debug', rows: [['send'], ['fix'], ['snapshot'], ['verify'], ['chaos'], ['mcp']] },
+    { title: 'Test and debug', rows: [['send'], ['fix'], ['snapshot'], ['verify'], ['chaos'], ['mcp'], ['skill']] },
 ]
 
 const ACCOUNT = ['login', 'logout', 'profiles', 'use', 'id', 'rotate', 'doctor']
@@ -306,10 +322,7 @@ export function overview(): string {
         lines.push('')
     }
     lines.push('Account and machine', `  ${ACCOUNT.join(', ')}`, '')
-    lines.push(
-        'hopwire <command> --help   The options of a command, with examples',
-        'hopwire help --all         Everything on one page'
-    )
+    lines.push('hopwire <command> --help   Options and examples; hopwire help --all: everything')
     return lines.join('\n')
 }
 

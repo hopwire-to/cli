@@ -17,6 +17,7 @@ import { describeProxy, proxyFor } from '../outbound-proxy.js'
 import { printable } from '../output.js'
 import type { CustomDomainStatus } from '../control-plane-client.js'
 import type { BootstrapNode, NetworkProbe } from '../p2p.js'
+import { skillReport } from './skill.js'
 
 export interface DoctorOptions {
     dataDir: string
@@ -61,6 +62,10 @@ export async function doctor(options: DoctorOptions): Promise<void> {
     print(`Traffic log  ${await entry(path.join(dataDir, 'store'), 0o700, 'none yet; the first tunnel creates it')}`)
     print(`Account      ${await account(store)}`)
     print(`Config       ${await config(options.cwd)}`)
+    const env = options.env ?? process.env
+    print(
+        `Skill        ${await skillReport(env.HOME !== undefined && env.HOME !== '' ? env.HOME : os.homedir(), options.cwd)}`
+    )
     print(`Proxy        ${proxy(options.env ?? process.env)}`)
     const probe = options.network ? await network(options) : null
     print(`Network      ${probe === null ? NOT_CHECKED : probe[0]}`)

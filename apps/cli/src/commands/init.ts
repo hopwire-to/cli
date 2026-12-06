@@ -102,8 +102,8 @@ export async function init(options: InitOptions): Promise<void> {
     options.print(`Next         hopwire up${options.named ? ` --config ${options.shown}` : ''}`)
     // A coding agent can read and replay what the tunnel records; this is where a new project hears of it
     options.print(
-        `Agent        ${AGENT_SETUP_COMMAND} lets your coding agent read and replay the traffic; ` +
-            `other agents: ${DOCS_URL}/coding-agents`
+        `Agent        ${AGENT_SETUP_COMMAND} lets your coding agent read and replay the traffic, ` +
+            `hopwire skill install tells it when; other agents: ${DOCS_URL}/coding-agents`
     )
 }
 

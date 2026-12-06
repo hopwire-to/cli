@@ -28,6 +28,7 @@ import { startFix, type RunningFix } from './commands/fix.js'
 import { snapshot } from './commands/snapshot.js'
 import { verify } from './commands/verify.js'
 import { checkSendArguments, parseSendTarget, sendWebhook } from './commands/send.js'
+import { skill, skillTargets } from './commands/skill.js'
 import { parseTarget } from './traffic.js'
 import { ConfigError, isServiceName, loadConfig, type HopwireConfig } from './config.js'
 import { HopwireError, TemporaryError, UsageError, errorCode } from './errors.js'
@@ -107,6 +108,10 @@ Commands:
                               with a wrong and with an old signature; says whether your handler held
   hopwire fix [<exchange-id>] Replay a failed request through the running tunnel after every file change until
                               it passes (default: the newest that failed)
+  hopwire skill [install | remove]
+                              Print the agent skill, which tells a coding agent when and how to use Hopwire,
+                              or install it: into ~/.claude/skills/hopwire, ./.claude/skills/hopwire (--project)
+                              or a marked block of ./AGENTS.md (--agents-md); remove takes out what it wrote
   hopwire send <provider> [<event>]
                               Send one webhook as the provider would, signed with your secret, to your service
                               or a tunnel's entry point: a sample event, or a body of your own (--body)
@@ -249,6 +254,11 @@ Options for verify and chaos:
   --strict               verify only: compare values too, not only the shape of JSON answers
   --ignore <field>       verify only: leave a field out, as a dotted path such as data.created; repeatable
 
+Options for skill:
+  --project              install or remove: the skill folder of this project, ./.claude/skills/hopwire
+  --agents-md            install or remove: a marked block in ./AGENTS.md, for agents that read that file
+  --force                install: replace a skill file at that place that Hopwire did not write
+
 Options for send:
   --target <url>         Where the webhook goes, with its path: http://127.0.0.1:4041/webhooks/stripe or
                          4041/webhooks/stripe. The entry point of a running tunnel records it like any request
@@ -282,6 +292,7 @@ export const MCP_TERMINAL_HINT = [
     '',
     '  1. Start a tunnel:              hopwire http 3000',
     '  2. Register it with your agent: claude mcp add hopwire -- hopwire mcp',
+    '  3. Tell it when to use it:      hopwire skill install',
     '',
     `Cursor, Codex and other agents: ${DOCS_URL}/coding-agents`,
     'Press Ctrl+C to stop.',
@@ -368,6 +379,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
     verify: ['target', 'webhook-secret', 'strict', 'ignore'],
     chaos: ['target', 'webhook-secret'],
     send: ['target', 'webhook-secret', 'body'],
+    skill: ['project', 'agents-md', 'force'],
     fix: ['watch', 'webhook-secret'],
     doctor: ['network'],
 }
@@ -478,6 +490,35 @@ export async function run(argv: string[], io: CliIo): Promise<Running | null> {
         } else {
             await chaos({ file: where, shown: file, target, secrets, print: io.print })
         }
+        return null
+    }
+
+    if (command === 'skill') {
+        noMoreArguments(rest, 1, 'hopwire skill [install | remove]')
+        const action = rest[0] ?? 'print'
+        if (action !== 'print' && action !== 'install' && action !== 'remove') {
+            throw new UsageError(
+                `hopwire skill takes install or remove, or nothing to print the skill; "${action}" is neither`
+            )
+        }
+        const project = values.project ?? false
+        const agentsMd = values['agents-md'] ?? false
+        if (action === 'print' && (project || agentsMd || values.force === true)) {
+            throw new UsageError(
+                '--project, --agents-md and --force go with hopwire skill install or hopwire skill remove'
+            )
+        }
+        if (action === 'remove' && values.force === true) {
+            throw new UsageError('--force goes with hopwire skill install')
+        }
+        await skill({
+            action,
+            targets: skillTargets(project, agentsMd),
+            force: values.force ?? false,
+            home: io.env.HOME !== undefined && io.env.HOME !== '' ? io.env.HOME : os.homedir(),
+            cwd: io.cwd ?? process.cwd(),
+            print: io.print,
+        })
         return null
     }
 
@@ -1166,6 +1207,8 @@ function parse(argv: string[]) {
                 watch: { type: 'string', multiple: true },
                 'read-only': { type: 'boolean' },
                 body: { type: 'string' },
+                project: { type: 'boolean' },
+                'agents-md': { type: 'boolean' },
                 api: { type: 'string' },
                 token: { type: 'boolean' },
                 'no-browser': { type: 'boolean' },

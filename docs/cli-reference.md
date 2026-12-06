@@ -416,7 +416,7 @@ A flag that does not fit (`--public` without a login, `--team` without `--share`
 Wrote        hopwire.yaml (2 services: web, api)
 Git          hopwire.yaml is not ignored by git; add it to .gitignore before you put a password in auth.basic.
 Next         hopwire up
-Agent        claude mcp add hopwire -- hopwire mcp lets your coding agent read and replay the traffic; other agents: https://hopwire.to/docs/coding-agents
+Agent        claude mcp add hopwire -- hopwire mcp lets your coding agent read and replay the traffic, hopwire skill install tells it when; other agents: https://hopwire.to/docs/coding-agents
 ```
 
 The `Git` line only appears in a git work tree that does not ignore the file. The `Agent` line names the command that registers `hopwire mcp` with Claude Code; [Coding agents](./coding-agents.md) has the same step for Cursor, Codex and other agents. `hopwire init` registers nothing itself.
@@ -720,6 +720,24 @@ hopwire watch 5d1f0c7a9b3e4d2f8a6c1b0e7f9d3a5c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f -
 ```
 
 ---
+
+## hopwire skill
+
+```text
+hopwire skill [install | remove] [--project] [--agents-md] [--force]
+```
+
+The agent skill: a short text that tells a coding agent when to use the tools of `hopwire mcp`, in which order, and where it must stop and ask. See [Coding agents](./coding-agents.md#the-agent-skill).
+
+- `hopwire skill` prints it.
+- `hopwire skill install` writes it to `~/.claude/skills/hopwire/SKILL.md`, where Claude Code reads it in every project. With `--project`: `./.claude/skills/hopwire/SKILL.md`, for Claude Code in this project. With `--agents-md`: a block between two marks in `./AGENTS.md`, for agents that read that file; the rest of the file stays as it is. `--project --agents-md` does both.
+- A skill file of an earlier version of Hopwire is replaced. One that Hopwire did not write is refused, unless `--force`.
+- `hopwire skill remove` takes out what `install` wrote, with the same options: the file and its empty folder, or the block (and `AGENTS.md` itself when nothing else is in it). A skill file Hopwire did not write stays.
+
+```console
+$ hopwire skill install --agents-md
+Skill        added the block to /Users/ada/shop-api/AGENTS.md
+```
 
 ## hopwire send
 
