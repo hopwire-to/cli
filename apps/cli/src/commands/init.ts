@@ -6,7 +6,8 @@ import { boundEdge, readAccount, type AccountRef } from '../account.js'
 import { renderConfig, type TemplateAnswers, type TemplateService } from '../config-template.js'
 import { isServiceName, parseConfig } from '../config.js'
 import { HopwireError, UsageError, errorCode } from '../errors.js'
-import { printable } from '../output.js'
+import { AGENT_SETUP_COMMAND } from '../help.js'
+import { DOCS_URL, printable } from '../output.js'
 import { parseLocalTarget } from '../urls.js'
 
 /**
@@ -47,7 +48,7 @@ export interface InitOptions {
     ask?: (question: string) => Promise<string>
     /** Lines that belong to the questions (standard error) */
     say: (line: string) => void
-    /** The Wrote, Git and Next lines (standard output) */
+    /** The Wrote, Git, Next and Agent lines (standard output) */
     print: (line: string) => void
     /** Whether git ignores the file: true, false, or null outside a git work tree or without git */
     gitIgnores?: (file: string) => Promise<boolean | null>
@@ -99,6 +100,11 @@ export async function init(options: InitOptions): Promise<void> {
         )
     }
     options.print(`Next         hopwire up${options.named ? ` --config ${options.shown}` : ''}`)
+    // A coding agent can read and replay what the tunnel records; this is where a new project hears of it
+    options.print(
+        `Agent        ${AGENT_SETUP_COMMAND} lets your coding agent read and replay the traffic; ` +
+            `other agents: ${DOCS_URL}/coding-agents`
+    )
 }
 
 async function present(file: string): Promise<boolean> {

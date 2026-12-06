@@ -416,9 +416,10 @@ A flag that does not fit (`--public` without a login, `--team` without `--share`
 Wrote        hopwire.yaml (2 services: web, api)
 Git          hopwire.yaml is not ignored by git; add it to .gitignore before you put a password in auth.basic.
 Next         hopwire up
+Agent        claude mcp add hopwire -- hopwire mcp lets your coding agent read and replay the traffic; other agents: https://hopwire.to/docs/coding-agents
 ```
 
-The `Git` line only appears in a git work tree that does not ignore the file.
+The `Git` line only appears in a git work tree that does not ignore the file. The `Agent` line names the command that registers `hopwire mcp` with Claude Code; [Coding agents](./coding-agents.md) has the same step for Cursor, Codex and other agents. `hopwire init` registers nothing itself.
 
 ### Examples
 

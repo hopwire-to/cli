@@ -8,11 +8,15 @@ import { writeAccount } from '../src/account.js'
 import { run } from '../src/cli.js'
 import { NO_TERMINAL, detectPort } from '../src/commands/init.js'
 import { renderConfig } from '../src/config-template.js'
+import { AGENT_SETUP_COMMAND } from '../src/help.js'
 import { parseConfig } from '../src/config.js'
 import { HopwireError, UsageError } from '../src/errors.js'
 import { main } from '../src/main.js'
 import { promptLine, type PromptInput } from '../src/prompt.js'
 import { apiToken } from './control-plane.js'
+
+/** The last line of every hopwire init: how a coding agent gets to the traffic (the command itself is in help.ts). */
+const AGENT_LINE = `Agent        ${AGENT_SETUP_COMMAND} lets your coding agent read and replay the traffic; other agents: https://hopwire.to/docs/coding-agents`
 
 /** A terminal for the real promptLine: each question is answered with the next scripted line. */
 class ScriptedTerminal extends EventEmitter implements PromptInput {
@@ -115,7 +119,7 @@ describe('hopwire init', () => {
         expect(config.share).toBe(false)
         expect(config.edgeUrl).toBeNull()
         expect(config.controlPlaneUrl).toBeNull()
-        expect(stdout).toEqual(['Wrote        hopwire.yaml (1 service: web)', 'Next         hopwire up'])
+        expect(stdout).toEqual(['Wrote        hopwire.yaml (1 service: web)', 'Next         hopwire up', AGENT_LINE])
     })
 
     it('(2) takes edge.url and controlPlane.url of a public service from the account', async () => {
@@ -274,7 +278,8 @@ describe('hopwire init', () => {
             expect(gitLine()).toBe(
                 'Git          hopwire.yaml is not ignored by git; add it to .gitignore before you put a password in auth.basic.'
             )
-            expect(stdout.at(-1)).toBe('Next         hopwire up')
+            expect(stdout.at(-2)).toBe('Next         hopwire up')
+            expect(stdout.at(-1)).toBe(AGENT_LINE)
         })
 
         it('does not appear where git ignores the file, and .gitignore is left alone', async () => {
@@ -408,7 +413,8 @@ describe('hopwire init', () => {
 
         expect(parseConfig(await written('config/dev.yaml')).services).toHaveLength(1)
         expect(stdout[0]).toBe('Wrote        config/dev.yaml (1 service: web)')
-        expect(stdout.at(-1)).toBe('Next         hopwire up --config config/dev.yaml')
+        expect(stdout.at(-2)).toBe('Next         hopwire up --config config/dev.yaml')
+        expect(stdout.at(-1)).toBe(AGENT_LINE)
     })
 
     describe('refuses flags that do not fit, before anything is written', () => {

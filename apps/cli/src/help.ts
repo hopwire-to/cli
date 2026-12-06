@@ -1,5 +1,8 @@
 import { DOCS_URL } from './output.js'
 
+/** Registers hopwire mcp with a coding agent: the help of hopwire mcp and the last line of hopwire init name it. */
+export const AGENT_SETUP_COMMAND = 'claude mcp add hopwire -- hopwire mcp'
+
 /**
  * The short help: one screen that names every command in four groups, and one screen per command with its options in
  * a line each and a few examples. The long text of every option stays in the full reference (hopwire help --all) and
@@ -192,9 +195,7 @@ export const COMMANDS: Record<string, CommandHelp> = {
         args: '',
         summary: 'Let your coding agent read and replay the traffic',
         options: [{ flag: '--read-only', what: 'Leave out the replay tool' }],
-        examples: [
-            ['claude mcp add hopwire -- hopwire mcp', 'Register it with your coding agent; the agent starts it'],
-        ],
+        examples: [[AGENT_SETUP_COMMAND, 'Register it with your coding agent; the agent starts it']],
         docs: 'coding-agents',
     },
     login: {
