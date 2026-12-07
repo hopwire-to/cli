@@ -242,11 +242,10 @@ export function shortKey(key: string): string {
 export function formatUsage(usage: UsageSnapshot): string {
     const [requests, requestLimit] = usage.requests
     const [bytes, byteLimit] = usage.bytes
-    const [inflight, inflightLimit] = usage.inflightMs
     const [tunnels, tunnelLimit] = usage.tunnels
     return (
         `Usage        ${usage.plan} plan, today (UTC): ${count(requests)} of ${count(requestLimit)} requests, ` +
-        `${size(bytes)} of ${size(byteLimit)}, ${duration(inflight)} of ${duration(inflightLimit)} in flight, ` +
+        `${size(bytes)} of ${size(byteLimit)}, ` +
         `${tunnels} of ${tunnelLimit} ${tunnelLimit === 1 ? 'tunnel' : 'tunnels'} online; resets at 00:00 UTC` +
         (usage.metered === undefined
             ? ''
@@ -302,7 +301,7 @@ function count(value: number): string {
     return value.toLocaleString('en-US')
 }
 
-/** Bytes in decimal units, as the plans name them: 200 MB, 2 GB. */
+/** Bytes in decimal units, as the plans name them: 500 MB, 1 GB. */
 function size(bytes: number): string {
     const units: Array<[number, string]> = [
         [1e9, 'GB'],
@@ -315,18 +314,6 @@ function size(bytes: number): string {
         }
     }
     return `${bytes} B`
-}
-
-/** Milliseconds as minutes or hours: 20 min, 5 h, 1.5 h. */
-function duration(ms: number): string {
-    const minutes = ms / 60_000
-    if (minutes >= 60) {
-        return `${Number((minutes / 60).toFixed(1))} h`
-    }
-    if (minutes >= 1) {
-        return `${Number(minutes.toFixed(1))} min`
-    }
-    return `${Math.round(ms / 1000)} s`
 }
 
 /** Where the user guides live: the docs of the website, one page per topic. Only ever printed, never fetched. */

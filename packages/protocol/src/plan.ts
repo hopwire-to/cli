@@ -18,7 +18,10 @@ export interface PlanLimitsClaims {
     requestsPerDay: number
     /** Request and response body bytes a day, both directions, WebSocket payloads included */
     bytesPerDay: number
-    /** Milliseconds from arrival to the end of the response, summed over a day, open WebSocket time included */
+    /**
+     * Milliseconds requests and WebSockets may be open, summed over a day. No limit any more (spec decision 160): the
+     * control plane signs a number nobody reaches, for an edge that still enforces it
+     */
     inflightMsPerDay: number
     /** CLI connections of the organisation at the edge at once */
     tunnelsOnline: number
@@ -76,7 +79,7 @@ export function decodePlanLimits(value: unknown): PlanLimitsClaims | null {
 
 /**
  * The meters that can be billed beyond the daily limit when the owner switches metered usage on (spec phase 9,
- * decision 82): requests and data. In-flight time stays a plain daily limit.
+ * decision 82): requests and data. In-flight time is counted only.
  */
 export const METERED_METERS = ['requests', 'bytes'] as const
 export type MeteredMeter = (typeof METERED_METERS)[number]

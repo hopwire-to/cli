@@ -1189,7 +1189,7 @@ Too many arguments; the command is hopwire http <port>
 A public tunnel of a logged-in CLI runs under the plan (Free, Pro or Team) of the organisation its API token acts in, and the edge enforces the plan's daily limits. Private mode has no limits and needs no account; the one exception is the relay of `--relay` (Team plan), which allows each organisation at most 20 relayed connections at once and 20 GB relayed per UTC day (provisional), counted apart from the plan's data limit. A tunnel with `HOPWIRE_DEV_TOKEN` on a local edge has no plan.
 
 - At a daily limit the public URL answers `429` until 00:00 UTC. There is no overage and nobody is charged for it, unless the owner switched on metered usage on Pro or Team: then requests and data beyond the daily limits are served and billed, up to a monthly cap ([Public mode, Metered usage](./public-mode.md#metered-usage-optional)).
-- The limits cover requests per day, data per day, in-flight time and the number of tunnels online at once, plus the longest single response and, on Free, an idle disconnect after 24 hours without a request.
+- The limits cover requests per day, data per day and the number of tunnels online at once, plus the longest single response and, on Free, an idle disconnect after 24 hours without a request.
 - A notice page is shown to browsers that load an HTML page through the public URL, on every plan; webhooks, API calls and `curl` never see it. On Free it is always on. On Pro and Team an owner or admin can switch it off under **Notice page** on the **Organisation** page of the control plane, after confirming that the organisation tells its users itself that their traffic, passwords included, is recorded and can be shared.
 - The usage page of the control plane shows where the organisation stands, and limit emails go to its owner and admins at 80% and 100% of a limit.
 - Limits are counted per organisation (your personal one, or a team's), not per machine.
@@ -1198,7 +1198,7 @@ What the CLI shows:
 
 ```text
 Public URL   https://t-k3v9qzr2m7xa.hwr.sh
-Usage        free plan, today (UTC): 12 of 2,000 requests, 1.2 MB of 200 MB, 3 s of 20 min in flight, 1 of 1 tunnel online; resets at 00:00 UTC
+Usage        free plan, today (UTC): 12 of 20,000 requests, 1.2 MB of 1 GB, 1 of 1 tunnel online; resets at 00:00 UTC
 ```
 
 - The `Usage` line follows `Public URL` when a logged-in public tunnel connects: the plan and what the organisation used today, as the edge counted it at that moment. The edge counts what tunnels hold in reserve as used, so the numbers can be a little high. With `hopwire up` each public service has its own line.
@@ -1215,7 +1215,7 @@ Usage        free plan, today (UTC): 12 of 2,000 requests, 1.2 MB of 200 MB, 3 s
   Limit        Metered usage cap for this month reached; beyond the daily limits public requests are answered 429, and the daily limits come back at 00:00 UTC
   ```
 
-  The other two read `Daily data limit` and `Daily in-flight time`. With several services, `hopwire up` adds `(service <name>)`. The tunnel keeps running.
+  The other one reads `Daily data limit`. With several services, `hopwire up` adds `(service <name>)`. The tunnel keeps running.
 - With a signup credit and metered usage off, the `Usage` line ends with what is left of it (`; signup credit EUR 4.97 left for usage beyond the daily limits`). The CLI prints a `Credit` line each time another tenth of it is used, and a `Limit` line when it is used up:
 
   ```text

@@ -31,7 +31,7 @@ hopwire http 3000 --public
 Mode         public (public URL through the edge; needs a token, requests pass through the edge)
 Forwarding   http://127.0.0.1:4041 -> http://127.0.0.1:3000
 Public URL   https://t-k3v9qzr2m7xa.hwr.sh
-Usage        free plan, today (UTC): 0 of 2,000 requests, 0 B of 200 MB, 0 s of 20 min in flight, 1 of 1 tunnel online; resets at 00:00 UTC
+Usage        free plan, today (UTC): 0 of 20,000 requests, 0 B of 1 GB, 1 of 1 tunnel online; resets at 00:00 UTC
 Traffic log  <log-key> (0 exchanges)
 Inspector    http://127.0.0.1:4040/<key>
 ```
@@ -381,7 +381,7 @@ A framework that builds absolute URLs or checks the origin of a request should t
 | Wait for the response to start | 30 seconds | The edge answers `504`. |
 | Upload in progress | The 30 seconds start over with every piece of the request body that reaches the CLI | A slow upload does not count against your service. An upload that stands still does. |
 | Longest response | 5 minutes on Free, 30 minutes on Pro and Team, from the arrival of the request | A response that has not started by then is answered `504` (`Hopwire: the response took longer than the plan of this tunnel allows`); one that is still running is broken off. A tunnel with `HOPWIRE_DEV_TOKEN` has no plan and no such limit. |
-| Open WebSocket | No limit of its own | Its open time counts towards the daily in-flight time of the plan. See below. |
+| Open WebSocket | 10 minutes without a message | Closed with code `1001`. One that carries messages stays open. |
 | CLI connecting to the edge | 15 seconds | `The edge at <url> cannot be reached (TIMEOUT); ...` |
 | CLI asking the control plane | 15 seconds | `The control plane at <url> cannot be reached (TIMEOUT); ...` |
 | Connect token | 300 seconds, renewed by the CLI at half time | Nothing to do. |
@@ -400,9 +400,8 @@ Every public tunnel of a logged-in CLI runs under the plan of its organisation, 
 | Members | 1 | 1 | 5, plus extra seats up to 50 in all (EUR 8 / USD 9 a seat a month) |
 | Public URLs | 1 fixed random `t-` URL | The fixed URL plus 5 reserved names | The fixed URL plus 25 reserved names |
 | Tunnels online at once | 1 | 3 | 15 |
-| Requests | 2,000 a day | 20,000 a day. Beyond that you are served up to 30,000 and get an email, then `429` | 100,000 a day, served up to 150,000 |
-| Data | 200 MB a day (provisional) | At least 500 MB a day, working ceiling 2 GB a day (provisional) | At least 2.5 GB a day, ceiling 10 GB a day (provisional) |
-| In-flight time (the sum of request durations) | 20 minutes a day | 5 hours a day | 25 hours a day |
+| Requests | 20,000 a day | 200,000 a day. Beyond that you are served up to 300,000 and get an email, then `429` | 1,000,000 a day, served up to 1,500,000 |
+| Data | 1 GB a day (provisional) | At least 2 GB a day, working ceiling 5 GB a day (provisional) | At least 10 GB a day, ceiling 25 GB a day (provisional) |
 | Longest single response | 5 minutes | 30 minutes | 30 minutes |
 | Idle disconnect | After 24 hours without a request | None | None |
 | Browser notice page | Always on | On, can be switched off | On, can be switched off |
@@ -413,29 +412,29 @@ Prices include VAT: a consumer pays exactly the price shown, with the VAT of the
 
 How limits behave:
 
-- **Limits belong to the organisation**, not to a machine or a member: your personal organisation, or a team's. Requests, data and in-flight time are counted across all public tunnels of the organisation, on every machine, per UTC day.
+- **Limits belong to the organisation**, not to a machine or a member: your personal organisation, or a team's. Requests and data are counted across all public tunnels of the organisation, on every machine, per UTC day.
 - **At a limit the URL answers `429` until 00:00 UTC**, with a one-sentence body that names the limit, for example `This tunnel's organisation has used the daily request limit of its plan; requests are answered again from 00:00 UTC.`, and a `Retry-After` header with the seconds until then. Then the counters start again. A request answered this way does not count.
 - **No overage unless the owner switches on metered usage.** Without it, nothing is billed for traffic, no plan is upgraded by itself, and no charge is made that you did not choose. With it, only requests and data beyond the daily limits are billed, never above the monthly cap the owner set ([Metered usage](#metered-usage-optional)).
 - **Signup credit.** A new account gets a signup credit once (EUR 5 or USD 6, for 30 days from the day its email address is confirmed), on its personal organisation. While it lasts, requests and data beyond the daily limits of the plan, whichever it is, are served and counted against the credit at the prices of metered usage, instead of answered `429`. Nothing is charged for it and it cannot be topped up. With metered usage on, the credit pays first and only what goes beyond it is billed; metered usage can be switched on at any time. Used up or over, the daily limit answers `429` again unless metered usage is on, with the body `This organisation's signup credit is used up; the plan's daily limits apply again at 00:00 UTC.` on the day it runs out. The Usage and Billing pages show what is left.
-- **In-flight time** counts how long requests are being answered. An open WebSocket counts for as long as it is open. When the in-flight time of the day is used up, open WebSockets are closed with code `1008` and the reason `Hopwire: the daily in-flight time of the plan is used up`.
+- **Open time is not limited per day.** A request may take as long as the plan's longest response, and a WebSocket that carries messages may stay open all day.
 - **Tunnels online:** a tunnel that connects when all the plan's tunnels are online is refused with `429`. The CLI prints the edge's sentence (`Your organisation already has 1 of 1 tunnels online, ...`), does not retry and exits with code 1. A tunnel that reconnects keeps its place.
 - **Idle disconnect on Free:** after 24 hours without a public request the edge closes the tunnel. A request in flight or an open WebSocket counts as use. The CLI exits with code 1 and `The edge closed the tunnel for <name> after 24 hours without a request, as the plan of your organisation does; start Hopwire again to reconnect it.` Starting it again brings back the same fixed URL.
 - **In the terminal:** when a public tunnel connects, a `Usage` line under `Public URL` shows the plan and what the organisation used today, as the edge counted it at that moment. When the edge reports that a daily limit was reached, the CLI prints one line, for example `Limit        Daily request limit of the plan reached; public requests are answered 429 until 00:00 UTC`. There is no `hopwire usage` command.
-- **Limit emails** go to the owner and the admins of the organisation at 80% and at 100% of a daily limit, once per limit and level per day. Requests are measured against the published limit (20,000 on Pro), data against the ceiling. The **Usage** page of the control plane shows where the organisation stands today and the last 30 days. Both use the numbers the control plane fetches from the edge every 5 minutes, so they can lag behind the edge by that much.
+- **Limit emails** go to the owner and the admins of the organisation at 80% and at 100% of a daily limit, once per limit and level per day. Requests are measured against the published limit (200,000 on Pro), data against the ceiling. The **Usage** page of the control plane shows where the organisation stands today and the last 30 days. Both use the numbers the control plane fetches from the edge every 5 minutes, so they can lag behind the edge by that much.
 - **The notice page** is shown on every plan on HTML page loads from a browser, until the visitor continues; a cookie then keeps it away for 7 days on that browser. The edge removes this cookie before the request reaches your service. Webhooks, API calls and `curl` never see the page. It tells the visitor that the site runs on someone's own computer through a Hopwire tunnel, that Hopwire does not check what it shows, and that its owner records everything the visitor sends to it, passwords and form fields included, and can show that record to others. It links to the abuse report. On Free it is always on. On Pro and Team an owner or admin can switch it off under **Notice page** on the **Organisation** page of the control plane, by confirming that the organisation tells everyone who uses its public URLs itself that their traffic, passwords included, is recorded and can be shared. A move to Free switches it on again, and a switch reaches the edge within about three minutes.
 - **A plan change** reaches the edge with the next renewal of the connect token, at most 150 seconds later.
 - The counters at the edge hold numbers per organisation and day. They never hold paths, headers or bodies. The edge hands each tunnel its share in small parts, so the numbers can run slightly ahead of what was actually used.
 - **Private mode is never counted** and has no limits. A tunnel with `HOPWIRE_DEV_TOKEN` on a local edge has no plan either.
 
-On top of the plan, every public tunnel carries at most 10 open WebSocket connections (see WebSocket passthrough) and 100 requests in flight at once.
+On top of the plan, every public tunnel carries at most 50 open WebSocket connections, 10 of them from one client address (see WebSocket passthrough), and 200 requests in flight at once. Up to 1,000 more requests wait for their turn, each for at most 30 seconds, so a browser can open a page of a dev server that asks for hundreds of files at once; only beyond that a request is answered `429`.
 
 ## Metered usage (optional)
 
 Pro and Team can keep serving beyond the daily limits and pay for what is used, up to a monthly cap. It is off by default. Only the owner of the organisation can switch it on, on the **Billing** page of the control plane.
 
 - **Switching on** needs a Pro or Team plan paid through Stripe, a monthly cap, the consent checkbox and the owner's password. Switching on is an order: consumers can withdraw within 14 days and then pay for the usage until then. The cap is a whole amount between EUR 1 and EUR 500 (USD 1 and USD 600). Raising the cap needs the password again; lowering it and switching off do not. Admins see the setting but cannot change it. Every change is mailed to the owner and the admins.
-- **What is metered:** requests beyond the day's hard stop (30,000 on Pro, 150,000 on Team) and data beyond the daily ceiling (2 GB on Pro, 10 GB on Team). Up to those values the plan's flat price covers the day, so metering never makes a day cost more than it would with metering off.
-- **What stays a hard limit:** in-flight time, tunnels online at once, reserved names, members, the longest single response, the idle disconnect and the 10 WebSocket connections per tunnel. These need a larger plan.
+- **What is metered:** requests beyond the day's hard stop (300,000 on Pro, 1,500,000 on Team) and data beyond the daily ceiling (5 GB on Pro, 25 GB on Team). Up to those values the plan's flat price covers the day, so metering never makes a day cost more than it would with metering off.
+- **What stays a hard limit:** tunnels online at once, reserved names, members, the longest single response, the idle disconnect and the 50 WebSocket connections per tunnel. These need a larger plan.
 
 | Meter | Unit | Price including VAT |
 |---|---|---|
@@ -466,7 +465,7 @@ Where you see it:
 - **In the terminal** the `Usage` line ends with the month's metered usage, the CLI prints a line each time another tenth of the cap is used, and one line when the cap is reached:
 
   ```text
-  Usage        pro plan, today (UTC): 30,000 of 30,000 requests, ...; resets at 00:00 UTC; metered usage this month EUR 2.34 of EUR 10.00 cap
+  Usage        pro plan, today (UTC): 300,000 of 300,000 requests, ...; resets at 00:00 UTC; metered usage this month EUR 2.34 of EUR 10.00 cap
   Metered      EUR 8.00 of the EUR 10.00 cap used this month (80 %, including VAT)
   Limit        Metered usage cap for this month reached; beyond the daily limits public requests are answered 429, and the daily limits come back at 00:00 UTC
   ```
@@ -497,15 +496,15 @@ Limits:
 
 | Limit | Value | What happens beyond it |
 |---|---|---|
-| Open connections per tunnel | 10 | A further upgrade is answered `429`. The open ones keep working. |
+| Open connections per tunnel | 50, of which 10 from one client address | A further upgrade is answered `429`. The open ones keep working. |
 | Size of one message | 1 MiB | The connection is closed with code `1009` and the reason `Hopwire: the message is too large`. |
-| Data waiting for a slow receiver, per connection | 4 MiB | The connection is closed with code `1013` and the reason `Hopwire: the local side does not keep up` or `Hopwire: the client does not keep up`. |
+| Data waiting for a slow receiver | 4 MiB per connection, 40 MiB for all clients of a tunnel | The connection is closed with code `1013` and the reason `Hopwire: the local side does not keep up` or `Hopwire: the client does not keep up`. |
 | Answer to the upgrade | 30 seconds | `504`, as for a request. |
-| Lifetime of an open connection | No limit | |
+| Open without a message in either direction | 10 minutes | The connection is closed with code `1001`. |
 
 When the tunnel goes away under an open connection (the CLI stopped, its connection to the edge was lost, or another tunnel replaced it), both ends are closed with code `1001` and the reason `Hopwire: tunnel connection lost`. Connections do not survive a reconnect of the CLI. Clients have to connect again, which every WebSocket client that is meant for production already does.
 
-The 10 connections count per tunnel, not per client. On a URL without Basic Auth, anyone who knows the URL can hold them. Ordinary requests are not affected by that.
+The connections count per tunnel. On a URL without Basic Auth, anyone who knows the URL can open some, but one client address never holds more than 10. Ordinary requests are not affected by that.
 
 ## Error answers
 
@@ -515,8 +514,8 @@ Answers that come from Hopwire and not from your service are plain text. The one
 |---|---|---|---|
 | `401` | `Authentication required` | The service has Basic Auth and the request carried no or wrong credentials. The header `WWW-Authenticate: Basic realm="Hopwire"` comes with it. | Send the user and password of `auth.basic`, for example `curl -u user:password`. For a webhook sender, set them in its Basic Auth settings. |
 | `404` | `Not found` | The host name is not a tunnel address: the part before the public domain is not a well-formed subdomain. | Check the URL for typos. |
-| `429` | `This tunnel already has 10 WebSocket connections open, which is the most it carries at once` | A WebSocket upgrade beyond the limit per tunnel. | Close connections you no longer need, or wait for one to close. Requests are not affected. |
-| `429` | `This tunnel's organisation has used the daily request limit of its plan; requests are answered again from 00:00 UTC.` (or `daily data limit`, `daily in-flight time`) | The organisation reached a daily limit of its plan. | Wait until 00:00 UTC (`Retry-After` says how long), or move to a plan with higher limits. Nothing is billed for the refused request. |
+| `429` | `This tunnel already has 50 WebSocket connections open, which is the most it carries at once` | A WebSocket upgrade beyond the limit per tunnel. | Close connections you no longer need, or wait for one to close. Requests are not affected. |
+| `429` | `This tunnel's organisation has used the daily request limit of its plan; requests are answered again from 00:00 UTC.` (or `daily data limit`) | The organisation reached a daily limit of its plan. | Wait until 00:00 UTC (`Retry-After` says how long), or move to a plan with higher limits. Nothing is billed for the refused request. |
 | `429` | `This organisation has reached its metered usage cap for this month; the plan's daily limits apply again at 00:00 UTC and metered usage resumes on 1 December or when the owner raises the cap.` | Metered usage is on and the organisation reached its cap for the month. | Wait until 00:00 UTC for the daily limits, or ask the owner to raise the cap. |
 | `501` | `Upgrade requests other than for a WebSocket are not supported` | An `Upgrade` request for another protocol. | Only WebSocket upgrades pass through. |
 | `502` | `Hopwire: tunnel offline` | No CLI is connected for this subdomain. | Start the tunnel: `hopwire http <port> --public`. Check that the URL is the one the CLI printed. |

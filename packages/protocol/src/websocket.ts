@@ -12,10 +12,10 @@ import { getHeaderValues, withoutHopByHopHeaders, type HeaderList } from './head
  */
 
 /** Client WebSocket connections one public tunnel carries at a time unless the edge is configured otherwise. */
-export const WEBSOCKETS_PER_TUNNEL = 10
+export const WEBSOCKETS_PER_TUNNEL = 50
 
 /** Of those, the ones one client address may hold at a time (open 49), unless the edge is configured otherwise. */
-export const WEBSOCKETS_PER_CLIENT = 3
+export const WEBSOCKETS_PER_CLIENT = 10
 
 /** A public WebSocket with no message in either direction for this long is closed with 1001 (open 49). */
 export const WEBSOCKET_IDLE_MS = 10 * 60 * 1000

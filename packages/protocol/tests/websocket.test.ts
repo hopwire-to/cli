@@ -4,6 +4,7 @@ import {
     KEEPALIVE_PING,
     KEEPALIVE_PONG,
     ProtocolError,
+    WEBSOCKETS_PER_CLIENT,
     WEBSOCKETS_PER_TUNNEL,
     WS_BUFFER_LIMIT_BYTES,
     WS_CLOSE,
@@ -261,8 +262,8 @@ describe('WebSocket in the log and on the socket of the CLI', () => {
         expect(isWebSocketHandshake({ ...handshake, response: { ...handshake.response, status: 403 } })).toBe(false)
     })
 
-    it('has ten connections per tunnel as the default limit', () => {
-        expect(WEBSOCKETS_PER_TUNNEL).toBe(10)
+    it('has 50 connections per tunnel, 10 of one client address, as the default limits', () => {
+        expect([WEBSOCKETS_PER_TUNNEL, WEBSOCKETS_PER_CLIENT]).toEqual([50, 10])
     })
 
     it('counts every message against the buffer limit, an empty one too, and reports fit into the limit', () => {

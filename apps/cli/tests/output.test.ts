@@ -97,7 +97,7 @@ describe('usage line', () => {
                 tunnels: [1, 1],
             })
         ).toBe(
-            'Usage        free plan, today (UTC): 12 of 2,000 requests, 1.2 MB of 200 MB, 1 min of 20 min in flight, 1 of 1 tunnel online; resets at 00:00 UTC'
+            'Usage        free plan, today (UTC): 12 of 2,000 requests, 1.2 MB of 200 MB, 1 of 1 tunnel online; resets at 00:00 UTC'
         )
         expect(
             formatUsage({
@@ -109,7 +109,7 @@ describe('usage line', () => {
                 tunnels: [2, 15],
             })
         ).toBe(
-            'Usage        team plan, today (UTC): 150,000 of 150,000 requests, 512 B of 10 GB, 1.5 h of 25 h in flight, 2 of 15 tunnels online; resets at 00:00 UTC'
+            'Usage        team plan, today (UTC): 150,000 of 150,000 requests, 512 B of 10 GB, 2 of 15 tunnels online; resets at 00:00 UTC'
         )
     })
 
@@ -134,7 +134,7 @@ describe('usage line', () => {
                 metered,
             })
         ).toBe(
-            'Usage        pro plan, today (UTC): 30,000 of 30,000 requests, 512 B of 2 GB, 1 min of 5 h in flight, 1 of 3 tunnels online; resets at 00:00 UTC; metered usage this month EUR 2.34 of EUR 10.00 cap'
+            'Usage        pro plan, today (UTC): 30,000 of 30,000 requests, 512 B of 2 GB, 1 of 3 tunnels online; resets at 00:00 UTC; metered usage this month EUR 2.34 of EUR 10.00 cap'
         )
         expect(formatMeteredUsage({ ...metered, costMinor: 800 })).toBe(
             'Metered      EUR 8.00 of the EUR 10.00 cap used this month (80 %, VAT included)'
@@ -164,7 +164,7 @@ describe('usage line', () => {
                 metered,
             })
         ).toBe(
-            'Usage        free plan, today (UTC): 2,000 of 2,000 requests, 512 B of 200 MB, 1 min of 20 min in flight, 1 of 1 tunnel online; resets at 00:00 UTC; signup credit EUR 4.97 left for usage beyond the daily limits'
+            'Usage        free plan, today (UTC): 2,000 of 2,000 requests, 512 B of 200 MB, 1 of 1 tunnel online; resets at 00:00 UTC; signup credit EUR 4.97 left for usage beyond the daily limits'
         )
         expect(formatMeteredUsage({ ...metered, costMinor: 50 })).toBe(
             'Credit       EUR 0.50 of your signup credit paid for usage beyond the daily limits; EUR 4.50 left, nothing is charged'
